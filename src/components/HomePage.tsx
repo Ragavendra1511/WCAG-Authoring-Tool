@@ -1,0 +1,297 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  Edit3,
+  Layers,
+  Plus,
+  Search,
+  Trash2
+} from 'lucide-react';
+import type { CourseSummary } from '../types';
+import { CourseModal } from './CourseModal';
+
+interface HomePageProps {
+  courses: CourseSummary[];
+  loading: boolean;
+  onOpenCourse: (courseId: string, startEditing?: boolean) => void;
+  onCreateCourse: (values: {
+    title: string;
+    subtitle: string;
+    category: string;
+    description: string;
+    coverImage: string;
+  }) => Promise<void>;
+  onUpdateCourse: (
+    courseId: string,
+    values: {
+      title: string;
+      subtitle: string;
+      category: string;
+      description: string;
+      coverImage: string;
+    }
+  ) => Promise<void>;
+  onDeleteCourse: (courseId: string) => Promise<void>;
+}
+
+export function HomePage({
+  courses,
+  loading,
+  onOpenCourse,
+  onCreateCourse,
+  onUpdateCourse,
+  onDeleteCourse
+}: HomePageProps) {
+  const [query, setQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [modalState, setModalState] = useState<
+    | { open: false }
+    | { open: true; mode: 'create' }
+    | { open: true; mode: 'edit'; course: CourseSummary }
+  >({ open: false });
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    courses.forEach((c) => {
+      if (c.category) set.add(c.category);
+    });
+    return ['All', ...Array.from(set)];
+  }, [courses]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return courses.filter((course) => {
+      const catOk = selectedCategory === 'All' || course.category === selectedCategory;
+      const textOk =
+        !q ||
+        course.title.toLowerCase().includes(q) ||
+        course.subtitle.toLowerCase().includes(q) ||
+        course.description.toLowerCase().includes(q) ||
+        course.category.toLowerCase().includes(q);
+      return catOk && textOk;
+    });
+  }, [courses, query, selectedCategory]);
+
+  return (
+    <div className="home-shell">
+      <header className="home-header">
+        <div className="home-header-inner">
+          <div className="brand-block">
+            <div className="brand-mark" aria-hidden="true">
+              <BookOpen size={20} />
+            </div>
+            <div>
+              <h1 className="home-title">Course Studio</h1>
+              <p className="home-subtitle">
+                Your personal library of structured courses, study guides, and multimedia lessons.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            id="btn-new-course"
+            className="btn btn-primary"
+            onClick={() => setModalState({ open: true, mode: 'create' })}
+          >
+            <Plus size={16} />
+            <span>New Course</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="home-main">
+        <section className="catalog-controls" aria-label="Filter courses">
+          <div className="search-box">
+            <Search size={16} className="search-icon" />
+            <input
+              id="course-search-input"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search courses by title, topic, or keyword..."
+              aria-label="Search courses"
+            />
+          </div>
+
+          <div className="category-pills" role="group" aria-label="Course categories">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`category-pill ${selectedCategory === cat ? 'active' : ''}`}
+                onClick={() => setSelectedCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {loading ? (
+          <div className="catalog-empty">Loading your courses...</div>
+        ) : filtered.length === 0 ? (
+          <div className="catalog-empty">
+            <p>
+              {courses.length === 0
+                ? 'You have no courses yet. Create your first course to get started.'
+                : 'No courses matched your current filter.'}
+            </p>
+            {courses.length === 0 ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setModalState({ open: true, mode: 'create' })}
+              >
+                <Plus size={16} />
+                <span>Create First Course</span>
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <section className="course-grid" aria-label="Courses">
+            {filtered.map((course) => (
+              <article key={course.id} className="course-card">
+                <div
+                  className="course-card-cover"
+                  onClick={() => onOpenCourse(course.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenCourse(course.id);
+                    }
+                  }}
+                >
+                  {course.coverImage ? (
+                    <img src={course.coverImage} alt={course.title} loading="lazy" />
+                  ) : (
+                    <div className="course-cover-fallback">
+                      <BookOpen size={28} />
+                    </div>
+                  )}
+                  <span className="course-category-tag">{course.category || 'General'}</span>
+                </div>
+
+                <div className="course-card-body">
+                  <div className="course-card-meta">
+                    <span>
+                      <Layers size={13} /> {course.stats.moduleCount}{' '}
+                      {course.stats.moduleCount === 1 ? 'module' : 'modules'} ·{' '}
+                      {course.stats.totalItems}{' '}
+                      {course.stats.totalItems === 1 ? 'page' : 'pages'}
+                    </span>
+                  </div>
+
+                  <h2 className="course-card-title" onClick={() => onOpenCourse(course.id)}>
+                    {course.title}
+                  </h2>
+
+                  {course.subtitle ? (
+                    <p className="course-card-subtitle">{course.subtitle}</p>
+                  ) : null}
+
+                  {course.description ? (
+                    <p className="course-card-desc">{course.description}</p>
+                  ) : null}
+
+                  <div className="course-card-progress">
+                    <div className="progress-label-row">
+                      <span>
+                        <strong>{course.stats.completionPercent}%</strong> Complete
+                      </span>
+                      <span className="muted">
+                        {course.stats.completedItems}/{course.stats.totalItems}
+                      </span>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{ width: `${course.stats.completionPercent}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="course-card-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm course-open-btn"
+                      onClick={() => onOpenCourse(course.id)}
+                    >
+                      <span>{course.stats.completedItems > 0 ? 'Continue' : 'Open Course'}</span>
+                      <ArrowRight size={14} />
+                    </button>
+
+                    <div className="course-card-secondary-actions">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Edit course content"
+                        aria-label={`Edit ${course.title} content`}
+                        onClick={() => onOpenCourse(course.id, true)}
+                      >
+                        <Edit3 size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Edit course metadata"
+                        aria-label={`Edit ${course.title} metadata`}
+                        onClick={() => setModalState({ open: true, mode: 'edit', course })}
+                      >
+                        <Layers size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn danger"
+                        title="Delete course"
+                        aria-label={`Delete ${course.title}`}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Delete "${course.title}" and all of its modules and lessons?`
+                            )
+                          ) {
+                            void onDeleteCourse(course.id);
+                          }
+                        }}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </section>
+        )}
+      </main>
+
+      <CourseModal
+        open={modalState.open}
+        mode={modalState.open ? modalState.mode : 'create'}
+        initialValues={
+          modalState.open && modalState.mode === 'edit'
+            ? {
+                title: modalState.course.title,
+                subtitle: modalState.course.subtitle,
+                category: modalState.course.category,
+                description: modalState.course.description,
+                coverImage: modalState.course.coverImage
+              }
+            : undefined
+        }
+        onClose={() => setModalState({ open: false })}
+        onSubmit={async (values) => {
+          if (modalState.open && modalState.mode === 'edit') {
+            await onUpdateCourse(modalState.course.id, values);
+          } else {
+            await onCreateCourse(values);
+          }
+        }}
+      />
+    </div>
+  );
+}

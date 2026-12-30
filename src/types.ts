@@ -1,0 +1,102 @@
+export type CalloutVariant = 'info' | 'tip' | 'note' | 'warning';
+
+export type LessonBlock =
+  | {
+      id: string;
+      type: 'text';
+      markdown: string;
+    }
+  | {
+      id: string;
+      type: 'callout';
+      variant?: CalloutVariant;
+      title: string;
+      markdown: string;
+    }
+  | {
+      id: string;
+      type: 'image';
+      url: string;
+      alt: string;
+      caption?: string;
+    }
+  | {
+      id: string;
+      type: 'video';
+      url: string;
+      title?: string;
+      caption?: string;
+    }
+  | {
+      id: string;
+      type: 'file';
+      url: string;
+      fileName: string;
+      fileSize?: number;
+      mimeType?: string;
+      description?: string;
+    };
+
+export interface LessonItem {
+  id: string;
+  moduleId: string;
+  courseId: string;
+  title: string;
+  bannerImage: string;
+  blocks: LessonBlock[];
+  sortOrder: number;
+}
+
+export interface ModuleItem {
+  id: string;
+  courseId: string;
+  title: string;
+  bannerImage: string;
+  blocks: LessonBlock[];
+  sortOrder: number;
+  lessons: LessonItem[];
+}
+
+export interface ProgressEntry {
+  visited: boolean;
+  completed: boolean;
+  updatedAt: string;
+}
+
+export interface CourseStats {
+  moduleCount: number;
+  lessonCount: number;
+  totalItems: number;
+  completedItems: number;
+  visitedItems: number;
+  completionPercent: number;
+}
+
+export interface CourseSummary {
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  category: string;
+  coverImage: string;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  stats: CourseStats;
+}
+
+export interface CourseDetail extends CourseSummary {
+  modules: ModuleItem[];
+  progress: Record<string, ProgressEntry>;
+}
+
+export type ActiveNode =
+  | { kind: 'module'; moduleId: string }
+  | { kind: 'lesson'; moduleId: string; lessonId: string };
+
+export interface UploadResponse {
+  url: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+}

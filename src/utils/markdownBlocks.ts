@@ -1,0 +1,193 @@
+import type { CalloutVariant, LessonBlock } from '../types';
+
+export function makeBlockId(): string {
+  return `blk-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function escapeAttr(val: string): string {
+  return val.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function parseAttrs(attrString: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const regex = /(\w+)="((?:\\.|[^"\\])*)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(attrString)) !== null) {
+    attrs[match[1]] = match[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+  return attrs;
+}
+
+export function blocksToMarkdown(blocks: LessonBlock[]): string {
+  return blocks
+    .map((block) => {
+      switch (block.type) {
+        case 'text':
+          return block.markdown.trim();
+        case 'callout': {
+          const variant = block.variant || 'info';
+          const title = block.title || 'Introduction:';
+          return `:::callout{title="${escapeAttr(title)}" variant="${escapeAttr(variant)}"}\n${block.markdown.trim()}\n:::`;
+        }
+        case 'image': {
+          const captionPart = block.caption ? ` "${escapeAttr(block.caption)}"` : '';
+          return `![${block.alt || 'Image'}](${block.url}${captionPart})`;
+        }
+        case 'video': {
+          const attrs = [`src="${escapeAttr(block.url)}"`];
+          if (block.title) attrs.push(`title="${escapeAttr(block.title)}"`);
+          const body = block.caption ? `\n${block.caption.trim()}` : '';
+          return `:::video{${attrs.join(' ')}}${body}\n:::`;
+        }
+        case 'file': {
+          const attrs = [
+            `src="${escapeAttr(block.url)}"`,
+            `name="${escapeAttr(block.fileName || 'Download')}"`
+          ];
+          if (typeof block.fileSize === 'number') attrs.push(`size="${block.fileSize}"`);
+          if (block.mimeType) attrs.push(`mime="${escapeAttr(block.mimeType)}"`);
+          const body = block.description ? `\n${block.description.trim()}` : '';
+          return `:::file{${attrs.join(' ')}}${body}\n:::`;
+        }
+      }
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export function markdownToBlocks(markdown: string): LessonBlock[] {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const blocks: LessonBlock[] = [];
+  let textBuffer: string[] = [];
+
+  const flushText = () => {
+    const content = textBuffer.join('\n').trim();
+    if (content) {
+      blocks.push({
+        id: makeBlockId(),
+        type: 'text',
+        markdown: content
+      });
+    }
+    textBuffer = [];
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Check for directive fence: :::callout{...}, :::video{...}, :::file{...}
+    const directiveMatch = line.match(/^:::(callout|video|file)\{(.*)\}\s*$/);
+    if (directiveMatch) {
+      flushText();
+      const kind = directiveMatch[1];
+      const attrs = parseAttrs(directiveMatch[2]);
+      const bodyLines: string[] = [];
+      i += 1;
+      while (i < lines.length && lines[i].trim() !== ':::') {
+        bodyLines.push(lines[i]);
+        i += 1;
+      }
+      // skip closing :::
+      if (i < lines.length && lines[i].trim() === ':::') {
+        i += 1;
+      }
+      const body = bodyLines.join('\n').trim();
+
+      if (kind === 'callout') {
+        const variant = (['info', 'tip', 'note', 'warning'].includes(attrs.variant)
+          ? attrs.variant
+          : 'info') as CalloutVariant;
+        blocks.push({
+          id: makeBlockId(),
+          type: 'callout',
+          variant,
+          title: attrs.title || 'Introduction:',
+          markdown: body
+        });
+      } else if (kind === 'video') {
+        blocks.push({
+          id: makeBlockId(),
+          type: 'video',
+          url: attrs.src || '',
+          title: attrs.title || '',
+          caption: body
+        });
+      } else if (kind === 'file') {
+        const parsedSize = attrs.size ? Number(attrs.size) : undefined;
+        blocks.push({
+          id: makeBlockId(),
+          type: 'file',
+          url: attrs.src || '',
+          fileName: attrs.name || 'Downloadable File',
+          fileSize: Number.isFinite(parsedSize) ? parsedSize : undefined,
+          mimeType: attrs.mime || '',
+          description: body
+        });
+      }
+      continue;
+    }
+
+    // Check for standalone markdown image line: ![alt](url "caption")
+    const imgMatch = line.trim().match(/^!\[([^\]]*)\]\(([^\s)]+)(?:\s+"((?:\\.|[^"\\])*)")?\)$/);
+    if (imgMatch) {
+      flushText();
+      blocks.push({
+        id: makeBlockId(),
+        type: 'image',
+        alt: imgMatch[1] || 'Image',
+        url: imgMatch[2],
+        caption: imgMatch[3] ? imgMatch[3].replace(/\\"/g, '"') : ''
+      });
+      i += 1;
+      continue;
+    }
+
+    textBuffer.push(line);
+    i += 1;
+  }
+
+  flushText();
+  return blocks;
+}
+
+export function parseVideoSource(url: string):
+  | { kind: 'youtube'; embedUrl: string }
+  | { kind: 'vimeo'; embedUrl: string }
+  | { kind: 'direct'; src: string }
+  | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  // YouTube
+  const ytMatch = trimmed.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,})/
+  );
+  if (ytMatch) {
+    return { kind: 'youtube', embedUrl: `https://www.youtube.com/embed/${ytMatch[1]}` };
+  }
+
+  // Vimeo
+  const vimeoMatch = trimmed.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+  if (vimeoMatch) {
+    return { kind: 'vimeo', embedUrl: `https://player.vimeo.com/video/${vimeoMatch[1]}` };
+  }
+
+  return { kind: 'direct', src: trimmed };
+}
+
+export function formatFileSize(bytes?: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function getDownloadHref(url: string, fileName?: string): string {
+  if (!url) return '#';
+  if (url.startsWith('/uploads/')) {
+    const param = fileName ? `&name=${encodeURIComponent(fileName)}` : '';
+    return `${url}?download=1${param}`;
+  }
+  return url;
+}

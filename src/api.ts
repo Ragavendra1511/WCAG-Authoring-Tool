@@ -1,0 +1,136 @@
+import type { CourseDetail, CourseSummary, LessonBlock, UploadResponse } from './types';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(init?.headers || {})
+    }
+  });
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.error) message = data.error;
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  listCourses: () => request<CourseSummary[]>('/api/courses'),
+
+  getCourse: (courseId: string) => request<CourseDetail>(`/api/courses/${courseId}`),
+
+  createCourse: (input: {
+    title: string;
+    subtitle?: string;
+    description?: string;
+    category?: string;
+    coverImage?: string;
+  }) =>
+    request<CourseDetail>('/api/courses', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+
+  updateCourse: (
+    courseId: string,
+    input: Partial<{
+      title: string;
+      subtitle: string;
+      description: string;
+      category: string;
+      coverImage: string;
+    }>
+  ) =>
+    request<CourseDetail>(`/api/courses/${courseId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    }),
+
+  deleteCourse: (courseId: string) =>
+    request<{ ok: boolean }>(`/api/courses/${courseId}`, {
+      method: 'DELETE'
+    }),
+
+  createModule: (courseId: string, title: string) =>
+    request<{ createdModuleId: string; course: CourseDetail }>(`/api/courses/${courseId}/modules`, {
+      method: 'POST',
+      body: JSON.stringify({ title })
+    }),
+
+  updateModule: (
+    moduleId: string,
+    input: Partial<{ title: string; bannerImage: string; blocks: LessonBlock[]; sortOrder: number }>
+  ) =>
+    request<CourseDetail>(`/api/modules/${moduleId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    }),
+
+  deleteModule: (moduleId: string) =>
+    request<CourseDetail>(`/api/modules/${moduleId}`, {
+      method: 'DELETE'
+    }),
+
+  reorderModules: (courseId: string, orderedIds: string[]) =>
+    request<CourseDetail>(`/api/courses/${courseId}/modules/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds })
+    }),
+
+  createLesson: (moduleId: string, title: string) =>
+    request<{ createdLessonId: string; course: CourseDetail }>(`/api/modules/${moduleId}/lessons`, {
+      method: 'POST',
+      body: JSON.stringify({ title })
+    }),
+
+  updateLesson: (
+    lessonId: string,
+    input: Partial<{ title: string; bannerImage: string; blocks: LessonBlock[]; sortOrder: number }>
+  ) =>
+    request<CourseDetail>(`/api/lessons/${lessonId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    }),
+
+  deleteLesson: (lessonId: string) =>
+    request<CourseDetail>(`/api/lessons/${lessonId}`, {
+      method: 'DELETE'
+    }),
+
+  reorderLessons: (moduleId: string, orderedIds: string[]) =>
+    request<CourseDetail>(`/api/modules/${moduleId}/lessons/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds })
+    }),
+
+  setProgress: (
+    courseId: string,
+    itemKey: string,
+    input: { visited?: boolean; completed?: boolean }
+  ) =>
+    request<CourseDetail>(`/api/courses/${courseId}/progress`, {
+      method: 'PUT',
+      body: JSON.stringify({ itemKey, ...input })
+    }),
+
+  resetProgress: (courseId: string) =>
+    request<CourseDetail>(`/api/courses/${courseId}/progress/reset`, {
+      method: 'POST'
+    }),
+
+  uploadFile: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return request<UploadResponse>('/api/upload', {
+      method: 'POST',
+      body: formData
+    });
+  }
+};

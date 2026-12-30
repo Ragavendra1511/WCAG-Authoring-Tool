@@ -1,0 +1,772 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  Download,
+  Edit3,
+  Eye,
+  Menu,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Settings,
+  Trash2,
+  X
+} from 'lucide-react';
+import { api } from '../api';
+import type { ActiveNode, CourseDetail, LessonBlock, ModuleItem } from '../types';
+import { blocksToMarkdown } from '../utils/markdownBlocks';
+import { BlockRenderer } from './BlockRenderer';
+import { CourseModal } from './CourseModal';
+import { LessonEditor } from './LessonEditor';
+
+interface FlatNavItem {
+  key: string;
+  node: ActiveNode;
+  title: string;
+  bannerImage: string;
+  blocks: LessonBlock[];
+  kindLabel: string;
+  moduleId: string;
+}
+
+interface CourseWorkspaceProps {
+  course: CourseDetail;
+  initialEditing?: boolean;
+  onBackHome: () => void;
+  onCourseUpdated: (course: CourseDetail) => void;
+}
+
+function getDefaultActiveNode(course: CourseDetail): ActiveNode | null {
+  if (course.modules.length === 0) return null;
+  // Prefer a module with sub-lessons (like "Captions" in the reference) if one exists and hasn't been overridden,
+  // otherwise start on the first module
+  const captionsLike = course.modules.find((m) => m.id === 'mod-captions');
+  if (captionsLike) {
+    return { kind: 'module', moduleId: captionsLike.id };
+  }
+  return { kind: 'module', moduleId: course.modules[0].id };
+}
+
+export function CourseWorkspace({
+  course,
+  initialEditing = false,
+  onBackHome,
+  onCourseUpdated
+}: CourseWorkspaceProps) {
+  const [editMode, setEditMode] = useState(initialEditing);
+  const [activeNode, setActiveNode] = useState<ActiveNode | null>(() => getDefaultActiveNode(course));
+  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    course.modules.forEach((m) => {
+      if (m.id === 'mod-captions' || course.modules.length <= 2) {
+        init[m.id] = true;
+      }
+    });
+    return init;
+  });
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [courseMetaOpen, setCourseMetaOpen] = useState(false);
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+
+  // Flatten all pages in reading order for Previous / Next pagination
+  const flatItems: FlatNavItem[] = useMemo(() => {
+    const list: FlatNavItem[] = [];
+    for (const mod of course.modules) {
+      list.push({
+        key: `module:${mod.id}`,
+        node: { kind: 'module', moduleId: mod.id },
+        title: mod.title,
+        bannerImage: mod.bannerImage,
+        blocks: mod.blocks,
+        kindLabel: mod.lessons.length > 0 ? 'Module Overview' : 'Lesson Page',
+        moduleId: mod.id
+      });
+      for (const les of mod.lessons) {
+        list.push({
+          key: `lesson:${les.id}`,
+          node: { kind: 'lesson', moduleId: mod.id, lessonId: les.id },
+          title: les.title,
+          bannerImage: les.bannerImage,
+          blocks: les.blocks,
+          kindLabel: 'Sub-Lesson',
+          moduleId: mod.id
+        });
+      }
+    }
+    return list;
+  }, [course.modules]);
+
+  const activeKey = activeNode
+    ? activeNode.kind === 'module'
+      ? `module:${activeNode.moduleId}`
+      : `lesson:${activeNode.lessonId}`
+    : null;
+
+  const activeIndex = flatItems.findIndex((item) => item.key === activeKey);
+  const currentItem = activeIndex >= 0 ? flatItems[activeIndex] : flatItems[0] || null;
+  const effectiveIndex = activeIndex >= 0 ? activeIndex : 0;
+
+  // Keep activeNode valid if modules/lessons were deleted
+  useEffect(() => {
+    if (flatItems.length === 0) {
+      if (activeNode !== null) setActiveNode(null);
+      return;
+    }
+    if (activeIndex === -1) {
+      setActiveNode(flatItems[0].node);
+    }
+  }, [flatItems, activeIndex, activeNode]);
+
+  // Mark current page visited in SQLite when navigated in reader mode
+  useEffect(() => {
+    if (!currentItem || editMode) return;
+    const existing = course.progress[currentItem.key];
+    if (!existing?.visited) {
+      void api.setProgress(course.id, currentItem.key, { visited: true }).then(onCourseUpdated);
+    }
+  }, [currentItem?.key, course.id, editMode]);
+
+  const selectNode = (node: ActiveNode) => {
+    setActiveNode(node);
+    if (node.kind === 'lesson') {
+      setExpandedModules((prev) => ({ ...prev, [node.moduleId]: true }));
+    }
+    setDetailsOpen(false);
+    setMobileNavOpen(false);
+  };
+
+  const toggleExpand = (moduleId: string) => {
+    setExpandedModules((prev) => ({ ...prev, [moduleId]: !prev[moduleId] }));
+  };
+
+  const goPrev = () => {
+    if (effectiveIndex > 0) {
+      selectNode(flatItems[effectiveIndex - 1].node);
+    }
+  };
+
+  const goNext = () => {
+    if (effectiveIndex < flatItems.length - 1) {
+      selectNode(flatItems[effectiveIndex + 1].node);
+    }
+  };
+
+  const currentCompleted = currentItem
+    ? Boolean(course.progress[currentItem.key]?.completed)
+    : false;
+
+  const toggleComplete = async (itemKey: string, nextVal: boolean) => {
+    const updated = await api.setProgress(course.id, itemKey, {
+      visited: true,
+      completed: nextVal
+    });
+    onCourseUpdated(updated);
+  };
+
+  const handleAddModule = async () => {
+    const name = window.prompt('New module title:', 'New Module');
+    if (!name || !name.trim()) return;
+    const res = await api.createModule(course.id, name.trim());
+    onCourseUpdated(res.course);
+    setExpandedModules((prev) => ({ ...prev, [res.createdModuleId]: true }));
+    setActiveNode({ kind: 'module', moduleId: res.createdModuleId });
+  };
+
+  const handleAddLesson = async (moduleId: string) => {
+    const name = window.prompt('New lesson title:', 'New Lesson');
+    if (!name || !name.trim()) return;
+    const res = await api.createLesson(moduleId, name.trim());
+    onCourseUpdated(res.course);
+    setExpandedModules((prev) => ({ ...prev, [moduleId]: true }));
+    setActiveNode({ kind: 'lesson', moduleId, lessonId: res.createdLessonId });
+  };
+
+  const handleReorderModules = async (index: number, dir: -1 | 1) => {
+    const target = index + dir;
+    if (target < 0 || target >= course.modules.length) return;
+    const ids = course.modules.map((m) => m.id);
+    const [moved] = ids.splice(index, 1);
+    ids.splice(target, 0, moved);
+    const updated = await api.reorderModules(course.id, ids);
+    onCourseUpdated(updated);
+  };
+
+  const handleReorderLessons = async (mod: ModuleItem, index: number, dir: -1 | 1) => {
+    const target = index + dir;
+    if (target < 0 || target >= mod.lessons.length) return;
+    const ids = mod.lessons.map((l) => l.id);
+    const [moved] = ids.splice(index, 1);
+    ids.splice(target, 0, moved);
+    const updated = await api.reorderLessons(mod.id, ids);
+    onCourseUpdated(updated);
+  };
+
+  const commitRename = async (kind: 'module' | 'lesson', id: string) => {
+    const trimmed = renameValue.trim();
+    setRenamingKey(null);
+    if (!trimmed) return;
+    const updated =
+      kind === 'module'
+        ? await api.updateModule(id, { title: trimmed })
+        : await api.updateLesson(id, { title: trimmed });
+    onCourseUpdated(updated);
+  };
+
+  const handleExportMarkdown = () => {
+    const sections = course.modules.map((mod) => {
+      const modBody = blocksToMarkdown(mod.blocks);
+      const subParts = mod.lessons
+        .map((les) => `## ${les.title}\n\n${blocksToMarkdown(les.blocks)}`)
+        .join('\n\n');
+      return `# ${mod.title}\n\n${modBody}${subParts ? `\n\n${subParts}` : ''}`;
+    });
+    const fullDoc = `# ${course.title}\n\n${course.description ? `${course.description}\n\n` : ''}${sections.join('\n\n---\n\n')}\n`;
+    const blob = new Blob([fullDoc], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${course.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="workspace-shell">
+      {/* Slim Workspace Top Bar */}
+      <header className="workspace-topbar">
+        <div className="workspace-topbar-left">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm mobile-menu-btn"
+            aria-label="Toggle table of contents"
+            onClick={() => setMobileNavOpen((v) => !v)}
+          >
+            <Menu size={16} />
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onBackHome}>
+            <ArrowLeft size={15} />
+            <span>Courses</span>
+          </button>
+          <span className="topbar-divider" aria-hidden="true" />
+          <span className="workspace-course-name" title={course.title}>
+            {course.title}
+          </span>
+        </div>
+
+        <div className="workspace-topbar-right">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            title="Export entire course as Markdown"
+            onClick={handleExportMarkdown}
+          >
+            <Download size={14} />
+            <span className="hide-sm">Export .md</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            title="Course settings"
+            onClick={() => setCourseMetaOpen(true)}
+          >
+            <Settings size={14} />
+            <span className="hide-sm">Settings</span>
+          </button>
+          <button
+            type="button"
+            id="btn-toggle-edit-mode"
+            className={`btn btn-sm ${editMode ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => {
+              setDetailsOpen(false);
+              setEditMode((v) => !v);
+            }}
+          >
+            {editMode ? <Eye size={14} /> : <Edit3 size={14} />}
+            <span>{editMode ? 'Reader View' : 'Edit Course'}</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="workspace-body">
+        {mobileNavOpen ? (
+          <div className="sidebar-backdrop" onClick={() => setMobileNavOpen(false)} />
+        ) : null}
+
+        {/* Left Sidebar matching reference layout */}
+        <aside className={`course-sidebar ${mobileNavOpen ? 'open' : ''}`} aria-label="Course navigation">
+          <div className="sidebar-progress-box">
+            <div className="sidebar-progress-header">
+              <span>
+                <strong>{course.stats.completionPercent}%</strong> Complete.
+              </span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => setDetailsOpen((v) => !v)}
+              >
+                Details
+              </button>
+              <button
+                type="button"
+                className="icon-btn mobile-close-btn"
+                aria-label="Close navigation"
+                onClick={() => setMobileNavOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="sidebar-progress-track" aria-label={`Course progress ${course.stats.completionPercent}%`}>
+              <div
+                className="sidebar-progress-fill"
+                style={{ width: `${course.stats.completionPercent}%` }}
+              />
+            </div>
+
+            {detailsOpen ? (
+              <div className="progress-details-popover">
+                <div className="progress-details-top">
+                  <strong>Progress Summary</strong>
+                  <button type="button" className="icon-btn" onClick={() => setDetailsOpen(false)}>
+                    <X size={14} />
+                  </button>
+                </div>
+                <p className="progress-details-stat">
+                  Completed: <strong>{course.stats.completedItems}</strong> of{' '}
+                  <strong>{course.stats.totalItems}</strong> pages ({course.stats.visitedItems} visited)
+                </p>
+                <div className="progress-details-modules">
+                  {course.modules.map((mod) => {
+                    const total = 1 + mod.lessons.length;
+                    let done = course.progress[`module:${mod.id}`]?.completed ? 1 : 0;
+                    mod.lessons.forEach((l) => {
+                      if (course.progress[`lesson:${l.id}`]?.completed) done += 1;
+                    });
+                    return (
+                      <div key={mod.id} className="progress-detail-row">
+                        <span className="truncate">{mod.title}</span>
+                        <span>
+                          {done}/{total}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs reset-progress-btn"
+                  onClick={() => {
+                    void api.resetProgress(course.id).then((updated) => {
+                      onCourseUpdated(updated);
+                      setDetailsOpen(false);
+                    });
+                  }}
+                >
+                  <RotateCcw size={12} />
+                  <span>Reset Progress</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          <nav className="sidebar-tree">
+            {course.modules.map((mod, mIdx) => {
+              const hasLessons = mod.lessons.length > 0;
+              const isExpanded = Boolean(expandedModules[mod.id]);
+              const isModuleActive = currentItem?.key === `module:${mod.id}`;
+              const isModuleDone = Boolean(course.progress[`module:${mod.id}`]?.completed);
+              const isRenaming = renamingKey === `module:${mod.id}`;
+
+              return (
+                <div key={mod.id} className="tree-module-group">
+                  <div className={`tree-item-row ${isModuleActive ? 'active' : ''}`}>
+                    {hasLessons ? (
+                      <button
+                        type="button"
+                        className="tree-chevron-btn"
+                        aria-label={isExpanded ? `Collapse ${mod.title}` : `Expand ${mod.title}`}
+                        onClick={() => toggleExpand(mod.id)}
+                      >
+                        {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                      </button>
+                    ) : (
+                      <span
+                        className={`tree-status-dot ${isModuleDone ? 'done' : ''}`}
+                        title={isModuleDone ? 'Completed' : 'Not completed'}
+                      >
+                        {isModuleDone ? <Check size={11} strokeWidth={3} /> : <Circle size={6} fill="currentColor" />}
+                      </span>
+                    )}
+
+                    {isRenaming ? (
+                      <input
+                        type="text"
+                        className="tree-rename-input"
+                        value={renameValue}
+                        autoFocus
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onBlur={() => void commitRename('module', mod.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void commitRename('module', mod.id);
+                          if (e.key === 'Escape') setRenamingKey(null);
+                        }}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className="tree-item-link"
+                        onClick={() => {
+                          selectNode({ kind: 'module', moduleId: mod.id });
+                          if (hasLessons && !isExpanded) {
+                            setExpandedModules((prev) => ({ ...prev, [mod.id]: true }));
+                          }
+                        }}
+                      >
+                        <span>{mod.title}</span>
+                      </button>
+                    )}
+
+                    {hasLessons && isModuleDone && !editMode ? (
+                      <span className="tree-mini-check" title="Module overview completed">
+                        <Check size={12} />
+                      </span>
+                    ) : null}
+
+                    {editMode && !isRenaming ? (
+                      <div className="tree-edit-actions">
+                        <button
+                          type="button"
+                          className="tree-mini-btn"
+                          title="Rename module"
+                          onClick={() => {
+                            setRenamingKey(`module:${mod.id}`);
+                            setRenameValue(mod.title);
+                          }}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="tree-mini-btn"
+                          title="Move up"
+                          disabled={mIdx === 0}
+                          onClick={() => void handleReorderModules(mIdx, -1)}
+                        >
+                          <ArrowUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="tree-mini-btn"
+                          title="Move down"
+                          disabled={mIdx === course.modules.length - 1}
+                          onClick={() => void handleReorderModules(mIdx, 1)}
+                        >
+                          <ArrowDown size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="tree-mini-btn danger"
+                          title="Delete module"
+                          onClick={() => {
+                            if (window.confirm(`Delete module "${mod.title}" and its lessons?`)) {
+                              void api.deleteModule(mod.id).then(onCourseUpdated);
+                            }
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {(hasLessons && isExpanded) || (editMode && isExpanded) ? (
+                    <div className="tree-sublist">
+                      {mod.lessons.map((les, lIdx) => {
+                        const lesKey = `lesson:${les.id}`;
+                        const isLessonActive = currentItem?.key === lesKey;
+                        const isLessonDone = Boolean(course.progress[lesKey]?.completed);
+                        const isLessonRenaming = renamingKey === lesKey;
+
+                        return (
+                          <div
+                            key={les.id}
+                            className={`tree-item-row tree-subitem ${isLessonActive ? 'active' : ''}`}
+                          >
+                            <span
+                              className={`tree-status-dot ${isLessonDone ? 'done' : ''}`}
+                              title={isLessonDone ? 'Completed' : 'Not completed'}
+                            >
+                              {isLessonDone ? (
+                                <Check size={11} strokeWidth={3} />
+                              ) : (
+                                <Circle size={6} fill="currentColor" />
+                              )}
+                            </span>
+
+                            {isLessonRenaming ? (
+                              <input
+                                type="text"
+                                className="tree-rename-input"
+                                value={renameValue}
+                                autoFocus
+                                onChange={(e) => setRenameValue(e.target.value)}
+                                onBlur={() => void commitRename('lesson', les.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') void commitRename('lesson', les.id);
+                                  if (e.key === 'Escape') setRenamingKey(null);
+                                }}
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                className="tree-item-link"
+                                onClick={() =>
+                                  selectNode({
+                                    kind: 'lesson',
+                                    moduleId: mod.id,
+                                    lessonId: les.id
+                                  })
+                                }
+                              >
+                                <span>{les.title}</span>
+                              </button>
+                            )}
+
+                            {editMode && !isLessonRenaming ? (
+                              <div className="tree-edit-actions">
+                                <button
+                                  type="button"
+                                  className="tree-mini-btn"
+                                  title="Rename lesson"
+                                  onClick={() => {
+                                    setRenamingKey(lesKey);
+                                    setRenameValue(les.title);
+                                  }}
+                                >
+                                  <Pencil size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tree-mini-btn"
+                                  title="Move up"
+                                  disabled={lIdx === 0}
+                                  onClick={() => void handleReorderLessons(mod, lIdx, -1)}
+                                >
+                                  <ArrowUp size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tree-mini-btn"
+                                  title="Move down"
+                                  disabled={lIdx === mod.lessons.length - 1}
+                                  onClick={() => void handleReorderLessons(mod, lIdx, 1)}
+                                >
+                                  <ArrowDown size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tree-mini-btn danger"
+                                  title="Delete lesson"
+                                  onClick={() => {
+                                    if (window.confirm(`Delete lesson "${les.title}"?`)) {
+                                      void api.deleteLesson(les.id).then(onCourseUpdated);
+                                    }
+                                  }}
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+
+                      {editMode ? (
+                        <button
+                          type="button"
+                          className="tree-add-sub-btn"
+                          onClick={() => void handleAddLesson(mod.id)}
+                        >
+                          <Plus size={13} />
+                          <span>Add Lesson</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {editMode && !isExpanded ? (
+                    <div className="tree-sublist-collapsed-action">
+                      <button
+                        type="button"
+                        className="tree-add-sub-btn"
+                        onClick={() => void handleAddLesson(mod.id)}
+                      >
+                        <Plus size={13} />
+                        <span>Add Lesson</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+
+            {editMode ? (
+              <div className="sidebar-add-module-wrap">
+                <button
+                  type="button"
+                  id="btn-add-module"
+                  className="btn btn-secondary btn-sm full-width"
+                  onClick={() => void handleAddModule()}
+                >
+                  <Plus size={14} />
+                  <span>Add Module</span>
+                </button>
+              </div>
+            ) : null}
+          </nav>
+        </aside>
+
+        {/* Main Content Area */}
+        <main className="lesson-stage">
+          {!currentItem ? (
+            <div className="lesson-empty-course">
+              <p>This course has no modules yet.</p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleAddModule()}
+              >
+                <Plus size={16} />
+                <span>Add First Module</span>
+              </button>
+            </div>
+          ) : editMode ? (
+            <div className="editor-stage-container">
+              <LessonEditor
+                itemKey={currentItem.key}
+                initialTitle={currentItem.title}
+                initialBannerImage={currentItem.bannerImage}
+                initialBlocks={currentItem.blocks}
+                nodeKindLabel={currentItem.kindLabel}
+                onSave={async (payload) => {
+                  const updated =
+                    currentItem.node.kind === 'module'
+                      ? await api.updateModule(currentItem.node.moduleId, payload)
+                      : await api.updateLesson(currentItem.node.lessonId, payload);
+                  onCourseUpdated(updated);
+                }}
+              />
+            </div>
+          ) : (
+            <div className="reader-container">
+              {/* Top Pagination Bar matching screenshot */}
+              <div className="reader-pagination-bar">
+                <div className="pagination-spacer" />
+                <div className="pagination-buttons">
+                  <button
+                    type="button"
+                    className="nav-pager-btn"
+                    disabled={effectiveIndex === 0}
+                    onClick={goPrev}
+                  >
+                    <ChevronLeft size={14} />
+                    <span>Previous</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nav-pager-btn"
+                    disabled={effectiveIndex >= flatItems.length - 1}
+                    onClick={goNext}
+                  >
+                    <span>Next</span>
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+                <div className="pagination-right">
+                  <button
+                    type="button"
+                    className={`complete-pill-btn ${currentCompleted ? 'completed' : ''}`}
+                    onClick={() => void toggleComplete(currentItem.key, !currentCompleted)}
+                  >
+                    <CheckCircle2 size={15} />
+                    <span>{currentCompleted ? 'Completed' : 'Mark Complete'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <article className="lesson-article">
+                <h1 className="lesson-title">{currentItem.title}</h1>
+
+                {currentItem.bannerImage ? (
+                  <div className="lesson-banner">
+                    <img src={currentItem.bannerImage} alt={currentItem.title} />
+                  </div>
+                ) : null}
+
+                <BlockRenderer blocks={currentItem.blocks} />
+              </article>
+
+              <footer className="reader-footer-bar">
+                <button
+                  type="button"
+                  className={`btn ${currentCompleted ? 'btn-completed' : 'btn-secondary'}`}
+                  onClick={() => void toggleComplete(currentItem.key, !currentCompleted)}
+                >
+                  <CheckCircle2 size={16} />
+                  <span>{currentCompleted ? 'Completed' : 'Mark Page Complete'}</span>
+                </button>
+
+                <div className="pagination-buttons">
+                  <button
+                    type="button"
+                    className="nav-pager-btn"
+                    disabled={effectiveIndex === 0}
+                    onClick={goPrev}
+                  >
+                    <ChevronLeft size={14} />
+                    <span>Previous</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nav-pager-btn"
+                    disabled={effectiveIndex >= flatItems.length - 1}
+                    onClick={goNext}
+                  >
+                    <span>Next</span>
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              </footer>
+            </div>
+          )}
+        </main>
+      </div>
+
+      <CourseModal
+        open={courseMetaOpen}
+        mode="edit"
+        initialValues={{
+          title: course.title,
+          subtitle: course.subtitle,
+          category: course.category,
+          description: course.description,
+          coverImage: course.coverImage
+        }}
+        onClose={() => setCourseMetaOpen(false)}
+        onSubmit={async (values) => {
+          const updated = await api.updateCourse(course.id, values);
+          onCourseUpdated(updated);
+        }}
+      />
+    </div>
+  );
+}
