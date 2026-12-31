@@ -66,10 +66,29 @@ export function BlockRenderer({ blocks }: BlockRendererProps) {
 
         if (block.type === 'image') {
           if (!block.url) return null;
+          const isDecorative = Boolean(block.decorative) || !block.alt?.trim();
+          const hasWidth = typeof block.width === 'number' && block.width > 0;
+          const hasHeight = typeof block.height === 'number' && block.height > 0;
+          const imgStyle: React.CSSProperties = {
+            ...(hasWidth ? { width: `${block.width}px` } : {}),
+            ...(hasHeight ? { height: `${block.height}px` } : {}),
+            ...(hasWidth && !hasHeight ? { height: 'auto' } : {}),
+            ...(hasHeight && !hasWidth ? { width: 'auto' } : {}),
+            ...(hasWidth && hasHeight ? { objectFit: 'contain' } : {}),
+            maxWidth: '100%'
+          };
           return (
             <figure key={block.id} className="block-image">
-              <div className="block-image-frame">
-                <img src={block.url} alt={block.alt || 'Lesson visual'} loading="lazy" />
+              <div
+                className={`block-image-frame ${hasWidth || hasHeight ? 'custom-sized' : ''}`}
+              >
+                <img
+                  src={block.url}
+                  alt={isDecorative ? '' : block.alt.trim()}
+                  aria-hidden={isDecorative ? true : undefined}
+                  style={imgStyle}
+                  loading="lazy"
+                />
               </div>
               {block.caption ? <figcaption>{block.caption}</figcaption> : null}
             </figure>

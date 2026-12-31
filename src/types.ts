@@ -30,6 +30,9 @@ export type LessonBlock =
       url: string;
       alt: string;
       caption?: string;
+      decorative?: boolean;
+      width?: number;
+      height?: number;
     }
   | {
       id: string;

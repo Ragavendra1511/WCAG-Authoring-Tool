@@ -30,8 +30,25 @@ export function blocksToMarkdown(blocks: LessonBlock[]): string {
           return `:::callout{title="${escapeAttr(title)}" variant="${escapeAttr(variant)}"}\n${block.markdown.trim()}\n:::`;
         }
         case 'image': {
+          const altText = block.decorative ? '' : (block.alt || '').trim();
+          const hasDimensions =
+            (typeof block.width === 'number' && block.width > 0) ||
+            (typeof block.height === 'number' && block.height > 0);
+          if (hasDimensions) {
+            const attrs = [`src="${escapeAttr(block.url)}"`];
+            if (altText) attrs.push(`alt="${escapeAttr(altText)}"`);
+            if (block.decorative) attrs.push('decorative="true"');
+            if (typeof block.width === 'number' && block.width > 0) {
+              attrs.push(`width="${block.width}"`);
+            }
+            if (typeof block.height === 'number' && block.height > 0) {
+              attrs.push(`height="${block.height}"`);
+            }
+            const body = block.caption ? `\n${block.caption.trim()}` : '';
+            return `:::image{${attrs.join(' ')}}${body}\n:::`;
+          }
           const captionPart = block.caption ? ` "${escapeAttr(block.caption)}"` : '';
-          return `![${block.alt || 'Image'}](${block.url}${captionPart})`;
+          return `![${altText}](${block.url}${captionPart})`;
         }
         case 'video': {
           const attrs = [`src="${escapeAttr(block.url)}"`];
@@ -76,8 +93,8 @@ export function markdownToBlocks(markdown: string): LessonBlock[] {
   while (i < lines.length) {
     const line = lines[i];
 
-    // Check for directive fence: :::callout{...}, :::video{...}, :::file{...}
-    const directiveMatch = line.match(/^:::(callout|video|file)\{(.*)\}\s*$/);
+    // Check for directive fence: :::callout{...}, :::image{...}, :::video{...}, :::file{...}
+    const directiveMatch = line.match(/^:::(callout|image|video|file)\{(.*)\}\s*$/);
     if (directiveMatch) {
       flushText();
       const kind = directiveMatch[1];
@@ -104,6 +121,21 @@ export function markdownToBlocks(markdown: string): LessonBlock[] {
           variant,
           title: attrs.title || 'Introduction:',
           markdown: body
+        });
+      } else if (kind === 'image') {
+        const parsedWidth = attrs.width ? Number(attrs.width) : undefined;
+        const parsedHeight = attrs.height ? Number(attrs.height) : undefined;
+        const alt = attrs.alt || '';
+        const decorative = attrs.decorative === 'true' || alt.trim() === '';
+        blocks.push({
+          id: makeBlockId(),
+          type: 'image',
+          url: attrs.src || '',
+          alt: decorative ? '' : alt,
+          decorative,
+          width: Number.isFinite(parsedWidth) && parsedWidth! > 0 ? parsedWidth : undefined,
+          height: Number.isFinite(parsedHeight) && parsedHeight! > 0 ? parsedHeight : undefined,
+          caption: body
         });
       } else if (kind === 'video') {
         blocks.push({
@@ -132,10 +164,13 @@ export function markdownToBlocks(markdown: string): LessonBlock[] {
     const imgMatch = line.trim().match(/^!\[([^\]]*)\]\(([^\s)]+)(?:\s+"((?:\\.|[^"\\])*)")?\)$/);
     if (imgMatch) {
       flushText();
+      const alt = imgMatch[1] || '';
+      const decorative = alt.trim() === '';
       blocks.push({
         id: makeBlockId(),
         type: 'image',
-        alt: imgMatch[1] || 'Image',
+        alt: decorative ? '' : alt,
+        decorative,
         url: imgMatch[2],
         caption: imgMatch[3] ? imgMatch[3].replace(/\\"/g, '"') : ''
       });

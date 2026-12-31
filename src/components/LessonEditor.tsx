@@ -27,6 +27,11 @@ import {
   markdownToBlocks
 } from '../utils/markdownBlocks';
 import { BlockRenderer } from './BlockRenderer';
+import {
+  MarkdownToolbar,
+  applyMarkdownAction,
+  handleMarkdownKeyDown
+} from './MarkdownToolbar';
 
 type EditorMode = 'visual' | 'markdown' | 'split';
 
@@ -63,6 +68,7 @@ export function LessonEditor({
   const [error, setError] = useState<string | null>(null);
 
   const mdRef = useRef<HTMLTextAreaElement | null>(null);
+  const blockTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   // Reset editor state when active node changes
   useEffect(() => {
@@ -426,12 +432,31 @@ export function LessonEditor({
                 {block.type === 'text' ? (
                   <div className="field-group">
                     <label>Markdown Content</label>
+                    <MarkdownToolbar
+                      compact
+                      onAction={(action) =>
+                        applyMarkdownAction(
+                          blockTextareaRefs.current[block.id] || null,
+                          block.markdown,
+                          (next) => updateBlock(index, { markdown: next }),
+                          action
+                        )
+                      }
+                    />
                     <textarea
+                      ref={(el) => {
+                        blockTextareaRefs.current[block.id] = el;
+                      }}
                       className="textarea-field mono-soft"
                       rows={5}
                       value={block.markdown}
                       onChange={(e) => updateBlock(index, { markdown: e.target.value })}
-                      placeholder="Write text, headings (###), bullet lists, links, or tables..."
+                      onKeyDown={(e) =>
+                        handleMarkdownKeyDown(e, block.markdown, (next) =>
+                          updateBlock(index, { markdown: next })
+                        )
+                      }
+                      placeholder="Use the toolbar above or write Markdown..."
                     />
                   </div>
                 ) : null}
@@ -467,11 +492,30 @@ export function LessonEditor({
                     </div>
                     <div className="field-group">
                       <label>Callout Body (Markdown supported)</label>
+                      <MarkdownToolbar
+                        compact
+                        onAction={(action) =>
+                          applyMarkdownAction(
+                            blockTextareaRefs.current[block.id] || null,
+                            block.markdown,
+                            (next) => updateBlock(index, { markdown: next }),
+                            action
+                          )
+                        }
+                      />
                       <textarea
+                        ref={(el) => {
+                          blockTextareaRefs.current[block.id] = el;
+                        }}
                         className="textarea-field mono-soft"
                         rows={5}
                         value={block.markdown}
                         onChange={(e) => updateBlock(index, { markdown: e.target.value })}
+                        onKeyDown={(e) =>
+                          handleMarkdownKeyDown(e, block.markdown, (next) =>
+                            updateBlock(index, { markdown: next })
+                          )
+                        }
                       />
                     </div>
                   </>
@@ -505,8 +549,7 @@ export function LessonEditor({
                               if (file) {
                                 void handleUpload(file, block.id, (res) =>
                                   updateBlock(index, {
-                                    url: res.url,
-                                    alt: block.alt || file.name.replace(/\.[^.]+$/, '')
+                                    url: res.url
                                   })
                                 );
                               }
@@ -516,16 +559,44 @@ export function LessonEditor({
                         </label>
                       </div>
                     </div>
+
+                    <label className="decorative-toggle-row">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(block.decorative)}
+                        onChange={(e) =>
+                          updateBlock(index, {
+                            decorative: e.target.checked,
+                            alt: e.target.checked ? '' : block.alt
+                          })
+                        }
+                      />
+                      <span>
+                        Decorative image (renders with <code>alt=&quot;&quot;</code> so screen
+                        readers skip it)
+                      </span>
+                    </label>
+
                     <div className="field-row-2">
                       <div className="field-group">
                         <label>Alt Text</label>
                         <input
                           type="text"
                           className="input-field"
-                          value={block.alt}
+                          disabled={Boolean(block.decorative)}
+                          value={block.decorative ? '' : block.alt}
                           onChange={(e) => updateBlock(index, { alt: e.target.value })}
-                          placeholder="Describe the image for accessibility"
+                          placeholder={
+                            block.decorative
+                              ? 'Skipped by screen readers (alt="")'
+                              : 'Describe the image, or leave empty for decorative'
+                          }
                         />
+                        {!block.decorative && !block.alt.trim() ? (
+                          <span className="field-hint wcag-hint">
+                            Empty alt text — will be rendered as decorative (<code>alt=&quot;&quot;</code>).
+                          </span>
+                        ) : null}
                       </div>
                       <div className="field-group">
                         <label>Caption (optional)</label>
@@ -538,9 +609,82 @@ export function LessonEditor({
                         />
                       </div>
                     </div>
+
+                    <div className="image-sizing-row">
+                      <div className="field-group">
+                        <label>Width (px, optional)</label>
+                        <input
+                          type="number"
+                          min={40}
+                          max={2000}
+                          className="input-field"
+                          value={block.width ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value ? Number(e.target.value) : undefined;
+                            updateBlock(index, {
+                              width: val && Number.isFinite(val) && val > 0 ? val : undefined
+                            });
+                          }}
+                          placeholder="Auto (full)"
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label>Height (px, optional)</label>
+                        <input
+                          type="number"
+                          min={40}
+                          max={2000}
+                          className="input-field"
+                          value={block.height ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value ? Number(e.target.value) : undefined;
+                            updateBlock(index, {
+                              height: val && Number.isFinite(val) && val > 0 ? val : undefined
+                            });
+                          }}
+                          placeholder="Auto"
+                        />
+                      </div>
+                      <div className="field-group image-presets-group">
+                        <label>Quick Size</label>
+                        <div className="image-preset-btns">
+                          <button
+                            type="button"
+                            className={`preset-chip ${block.width === 320 && !block.height ? 'active' : ''}`}
+                            onClick={() => updateBlock(index, { width: 320, height: undefined })}
+                          >
+                            Small (320px)
+                          </button>
+                          <button
+                            type="button"
+                            className={`preset-chip ${block.width === 560 && !block.height ? 'active' : ''}`}
+                            onClick={() => updateBlock(index, { width: 560, height: undefined })}
+                          >
+                            Medium (560px)
+                          </button>
+                          <button
+                            type="button"
+                            className={`preset-chip ${!block.width && !block.height ? 'active' : ''}`}
+                            onClick={() => updateBlock(index, { width: undefined, height: undefined })}
+                          >
+                            Full / Auto
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
                     {block.url ? (
                       <div className="inline-media-preview">
-                        <img src={block.url} alt={block.alt || 'Preview'} />
+                        <img
+                          src={block.url}
+                          alt={block.decorative || !block.alt.trim() ? '' : block.alt}
+                          style={{
+                            width: block.width ? `${block.width}px` : undefined,
+                            height: block.height ? `${block.height}px` : undefined,
+                            maxWidth: '100%',
+                            objectFit: block.width && block.height ? 'contain' : undefined
+                          }}
+                        />
                       </div>
                     ) : null}
                   </>
@@ -708,73 +852,39 @@ export function LessonEditor({
       ) : (
         <div className={`markdown-editor-shell ${mode === 'split' ? 'split' : ''}`}>
           <div className="markdown-pane">
-            <div className="markdown-snippet-bar">
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs"
-                onClick={() =>
+            <MarkdownToolbar
+              onAction={(action) =>
+                applyMarkdownAction(
+                  mdRef.current,
+                  markdownText,
+                  (next) => {
+                    setMarkdownText(next);
+                    setDirty(true);
+                  },
+                  action
+                )
+              }
+              onInsertSnippet={insertMarkdownSnippet}
+              onUploadImage={(file) => {
+                void handleUpload(file, 'md-img', (res) =>
+                  insertMarkdownSnippet(`![](${res.url})`)
+                );
+              }}
+              onUploadVideo={(file) => {
+                void handleUpload(file, 'md-vid', (res) =>
                   insertMarkdownSnippet(
-                    ':::callout{title="Introduction:" variant="info"}\n### Section Heading\n\nWrite callout content here.\n:::'
+                    `:::video{src="${res.url}" title="${file.name.replace(/\.[^.]+$/, '')}"}\n:::`
                   )
-                }
-              >
-                <Info size={13} /> + Callout
-              </button>
-              <label className="btn btn-ghost btn-xs upload-label">
-                <ImageIcon size={13} /> + Upload Image
-                <input
-                  type="file"
-                  accept="image/*"
-                  hidden
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      void handleUpload(file, 'md-img', (res) =>
-                        insertMarkdownSnippet(`![${file.name.replace(/\.[^.]+$/, '')}](${res.url})`)
-                      );
-                    }
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-              <label className="btn btn-ghost btn-xs upload-label">
-                <Video size={13} /> + Upload Video
-                <input
-                  type="file"
-                  accept="video/*"
-                  hidden
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      void handleUpload(file, 'md-vid', (res) =>
-                        insertMarkdownSnippet(
-                          `:::video{src="${res.url}" title="${file.name.replace(/\.[^.]+$/, '')}"}\n:::`
-                        )
-                      );
-                    }
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-              <label className="btn btn-ghost btn-xs upload-label">
-                <FileDown size={13} /> + Upload File
-                <input
-                  type="file"
-                  hidden
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      void handleUpload(file, 'md-file', (res) =>
-                        insertMarkdownSnippet(
-                          `:::file{src="${res.url}" name="${res.fileName}" size="${res.fileSize}" mime="${res.mimeType}"}\nDownloadable resource.\n:::`
-                        )
-                      );
-                    }
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-            </div>
+                );
+              }}
+              onUploadFile={(file) => {
+                void handleUpload(file, 'md-file', (res) =>
+                  insertMarkdownSnippet(
+                    `:::file{src="${res.url}" name="${res.fileName}" size="${res.fileSize}" mime="${res.mimeType}"}\nDownloadable resource.\n:::`
+                  )
+                );
+              }}
+            />
             <textarea
               ref={mdRef}
               className="markdown-textarea"
@@ -783,8 +893,14 @@ export function LessonEditor({
                 setMarkdownText(e.target.value);
                 setDirty(true);
               }}
+              onKeyDown={(e) =>
+                handleMarkdownKeyDown(e, markdownText, (next) => {
+                  setMarkdownText(next);
+                  setDirty(true);
+                })
+              }
               spellCheck={false}
-              placeholder="Write Markdown, :::callout{...}, ![image](...), :::video{...}, or :::file{...}"
+              placeholder="Use the one-click toolbar above or write Markdown, :::callout{...}, :::image{...}, :::video{...}, or :::file{...}"
             />
           </div>
 
