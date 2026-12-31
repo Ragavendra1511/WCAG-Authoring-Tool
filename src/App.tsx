@@ -2,14 +2,27 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import { CourseWorkspace } from './components/CourseWorkspace';
 import { HomePage } from './components/HomePage';
-import type { CourseDetail, CourseSummary } from './types';
+import { LoginPage } from './components/LoginPage';
+import { UsersModal } from './components/UsersModal';
+import type { CourseDetail, CourseSummary, User } from './types';
 
 export function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [loadingList, setLoadingList] = useState(true);
+  const [loadingList, setLoadingList] = useState(false);
   const [activeCourse, setActiveCourse] = useState<CourseDetail | null>(null);
   const [startEditing, setStartEditing] = useState(false);
+  const [usersModalOpen, setUsersModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .me()
+      .then((res) => setUser(res.user))
+      .catch(() => setUser(null))
+      .finally(() => setCheckingAuth(false));
+  }, []);
 
   const loadCourses = async () => {
     setLoadingList(true);
@@ -25,11 +38,17 @@ export function App() {
   };
 
   useEffect(() => {
-    void loadCourses();
-  }, []);
+    if (user) {
+      void loadCourses();
+    } else {
+      setCourses([]);
+      setActiveCourse(null);
+    }
+  }, [user?.id]);
 
   // Support deep link hash (#course/<id>) so browser refresh stays in the same course
   useEffect(() => {
+    if (!user) return;
     const syncFromHash = () => {
       const hash = window.location.hash;
       if (hash.startsWith('#course/')) {
@@ -52,13 +71,13 @@ export function App() {
     syncFromHash();
     window.addEventListener('hashchange', syncFromHash);
     return () => window.removeEventListener('hashchange', syncFromHash);
-  }, []);
+  }, [user?.id]);
 
   const handleOpenCourse = async (courseId: string, edit = false) => {
     setError(null);
     try {
       const detail = await api.getCourse(courseId);
-      setStartEditing(edit);
+      setStartEditing(edit && user?.role === 'admin');
       setActiveCourse(detail);
       window.location.hash = `course/${encodeURIComponent(courseId)}`;
     } catch (err) {
@@ -71,6 +90,14 @@ export function App() {
     setActiveCourse(null);
     setStartEditing(false);
     void loadCourses();
+  };
+
+  const handleLogout = async () => {
+    await api.logout().catch(() => undefined);
+    window.location.hash = '';
+    setActiveCourse(null);
+    setUsersModalOpen(false);
+    setUser(null);
   };
 
   const handleCreateCourse = async (values: {
@@ -106,9 +133,22 @@ export function App() {
     await loadCourses();
   };
 
+  if (checkingAuth) {
+    return (
+      <div className="login-shell">
+        <div className="catalog-empty">Loading Course Studio...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage onLoggedIn={(u) => setUser(u)} />;
+  }
+
   if (activeCourse) {
     return (
       <CourseWorkspace
+        user={user}
         course={activeCourse}
         initialEditing={startEditing}
         onBackHome={handleBackHome}
@@ -125,13 +165,23 @@ export function App() {
         </div>
       ) : null}
       <HomePage
+        user={user}
         courses={courses}
         loading={loadingList}
         onOpenCourse={(id, edit) => void handleOpenCourse(id, edit)}
+        onOpenUsers={() => setUsersModalOpen(true)}
+        onLogout={() => void handleLogout()}
         onCreateCourse={handleCreateCourse}
         onUpdateCourse={handleUpdateCourse}
         onDeleteCourse={handleDeleteCourse}
       />
+      {user.role === 'admin' ? (
+        <UsersModal
+          open={usersModalOpen}
+          currentUserId={user.id}
+          onClose={() => setUsersModalOpen(false)}
+        />
+      ) : null}
     </>
   );
 }

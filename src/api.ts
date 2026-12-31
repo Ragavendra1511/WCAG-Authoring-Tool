@@ -1,4 +1,4 @@
-import type { CourseDetail, CourseSummary, LessonBlock, UploadResponse } from './types';
+import type { CourseDetail, CourseSummary, LessonBlock, UploadResponse, User, UserRole } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -22,6 +22,41 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  me: () => request<{ user: User }>('/api/auth/me'),
+
+  login: (email: string, password: string) =>
+    request<{ user: User }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password })
+    }),
+
+  logout: () =>
+    request<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST'
+    }),
+
+  listUsers: () => request<User[]>('/api/users'),
+
+  createUser: (input: { name: string; email: string; password: string; role: UserRole }) =>
+    request<User>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+
+  updateUser: (
+    userId: string,
+    input: Partial<{ name: string; role: UserRole; password: string }>
+  ) =>
+    request<User>(`/api/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    }),
+
+  deleteUser: (userId: string) =>
+    request<{ ok: boolean }>(`/api/users/${userId}`, {
+      method: 'DELETE'
+    }),
+
   listCourses: () => request<CourseSummary[]>('/api/courses'),
 
   getCourse: (courseId: string) => request<CourseDetail>(`/api/courses/${courseId}`),

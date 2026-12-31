@@ -1,3 +1,13 @@
+export type UserRole = 'admin' | 'learner';
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  createdAt?: string;
+}
+
 export type CalloutVariant = 'info' | 'tip' | 'note' | 'warning';
 
 export type LessonBlock =

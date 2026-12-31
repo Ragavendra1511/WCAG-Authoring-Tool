@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -16,7 +17,38 @@ export const db = new DatabaseSync(dbPath);
 db.exec('PRAGMA foreign_keys = ON;');
 db.exec('PRAGMA journal_mode = WAL;');
 
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password, storedHash) {
+  const [salt, keyHex] = String(storedHash || '').split(':');
+  if (!salt || !keyHex) return false;
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  const derivedBuf = crypto.scryptSync(password, salt, 64);
+  if (keyBuf.length !== derivedBuf.length) return false;
+  return crypto.timingSafeEqual(keyBuf, derivedBuf);
+}
+
 db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    passwordHash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'learner' CHECK (role IN ('admin', 'learner')),
+    createdAt TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expiresAt TEXT NOT NULL,
+    createdAt TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS courses (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -53,14 +85,66 @@ db.exec(`
   );
 
   CREATE TABLE IF NOT EXISTS progress (
+    userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
     itemKey TEXT NOT NULL,
     visited INTEGER NOT NULL DEFAULT 0,
     completed INTEGER NOT NULL DEFAULT 0,
     updatedAt TEXT NOT NULL,
-    PRIMARY KEY (courseId, itemKey)
+    PRIMARY KEY (userId, courseId, itemKey)
   );
 `);
+
+function seedUsersIfEmpty() {
+  const row = db.prepare('SELECT COUNT(*) AS count FROM users').get();
+  if (row && Number(row.count) > 0) return;
+
+  const now = new Date().toISOString();
+  const insertUser = db.prepare(`
+    INSERT INTO users (id, email, name, passwordHash, role, createdAt)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  insertUser.run(
+    'user-admin',
+    'admin@coursestudio.local',
+    'Course Admin',
+    hashPassword('admin123'),
+    'admin',
+    now
+  );
+
+  insertUser.run(
+    'user-learner',
+    'learner@coursestudio.local',
+    'Sample Learner',
+    hashPassword('learner123'),
+    'learner',
+    now
+  );
+}
+
+seedUsersIfEmpty();
+
+// Migrate legacy progress table (without userId) if it exists
+const progressCols = db.prepare('PRAGMA table_info(progress)').all();
+if (progressCols.length > 0 && !progressCols.some((c) => c.name === 'userId')) {
+  db.exec(`
+    CREATE TABLE progress_v2 (
+      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      itemKey TEXT NOT NULL,
+      visited INTEGER NOT NULL DEFAULT 0,
+      completed INTEGER NOT NULL DEFAULT 0,
+      updatedAt TEXT NOT NULL,
+      PRIMARY KEY (userId, courseId, itemKey)
+    );
+    INSERT INTO progress_v2 (userId, courseId, itemKey, visited, completed, updatedAt)
+    SELECT 'user-admin', courseId, itemKey, visited, completed, updatedAt FROM progress;
+    DROP TABLE progress;
+    ALTER TABLE progress_v2 RENAME TO progress;
+  `);
+}
 
 function ensureSeedFiles() {
   const vttPath = path.join(uploadsDir, 'sample-captions.vtt');
@@ -133,8 +217,8 @@ export function seedIfEmpty() {
   `);
 
   const insertProgress = db.prepare(`
-    INSERT INTO progress (courseId, itemKey, visited, completed, updatedAt)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO progress (userId, courseId, itemKey, visited, completed, updatedAt)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
 
   // Course 1: Digital Multimedia Accessibility (matches reference UI structure)
@@ -469,7 +553,7 @@ export function seedIfEmpty() {
   });
 
   // Mark Table of Contents visited & completed so progress starts around ~7% (1 of 15 items) like the screenshot
-  insertProgress.run(c1, 'module:mod-toc', 1, 1, now);
+  insertProgress.run('user-admin', c1, 'module:mod-toc', 1, 1, now);
 
   // Course 2: Modern Web Typography & Layout
   const c2 = 'course-web-typography';
@@ -556,5 +640,5 @@ export function seedIfEmpty() {
     now
   );
 
-  insertProgress.run(c2, 'module:mod-typo-foundations', 1, 1, now);
+  insertProgress.run('user-admin', c2, 'module:mod-typo-foundations', 1, 1, now);
 }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import multer from 'multer';
-import { db, seedIfEmpty } from './db.js';
+import { db, hashPassword, seedIfEmpty, verifyPassword } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -72,7 +72,71 @@ function makeId(prefix) {
   return `${prefix}-${crypto.randomBytes(5).toString('hex')}`;
 }
 
-function buildCoursePayload(courseRow) {
+const SESSION_COOKIE = 'cs_session';
+
+function parseCookies(cookieHeader) {
+  const out = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = decodeURIComponent(part.slice(idx + 1).trim());
+    if (key) out[key] = val;
+  }
+  return out;
+}
+
+function getSessionUser(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[SESSION_COOKIE];
+  if (!token) return null;
+
+  const row = db
+    .prepare(`
+      SELECT u.id, u.email, u.name, u.role, s.expiresAt
+      FROM sessions s
+      JOIN users u ON u.id = s.userId
+      WHERE s.token = ?
+    `)
+    .get(token);
+
+  if (!row) return null;
+  if (new Date(row.expiresAt).getTime() <= Date.now()) {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    return null;
+  }
+
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role
+  };
+}
+
+function requireAuth(req, res, next) {
+  const user = getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  req.user = user;
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  const user = getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  if (user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+  req.user = user;
+  next();
+}
+
+function buildCoursePayload(courseRow, userId) {
   const modules = db
     .prepare('SELECT * FROM modules WHERE courseId = ? ORDER BY sortOrder ASC, createdAt ASC')
     .all(courseRow.id);
@@ -81,9 +145,13 @@ function buildCoursePayload(courseRow) {
     .prepare('SELECT * FROM lessons WHERE courseId = ? ORDER BY sortOrder ASC, createdAt ASC')
     .all(courseRow.id);
 
-  const progressRows = db
-    .prepare('SELECT itemKey, visited, completed, updatedAt FROM progress WHERE courseId = ?')
-    .all(courseRow.id);
+  const progressRows = userId
+    ? db
+        .prepare(
+          'SELECT itemKey, visited, completed, updatedAt FROM progress WHERE courseId = ? AND userId = ?'
+        )
+        .all(courseRow.id, userId)
+    : [];
 
   const progress = {};
   for (const row of progressRows) {
@@ -164,13 +232,154 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/courses', (_req, res) => {
+// Authentication endpoints
+app.get('/api/auth/me', (req, res) => {
+  const user = getSessionUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Not authenticated' });
+  }
+  res.json({ user });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { email, password } = req.body || {};
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required.' });
+  }
+
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const user = db
+    .prepare('SELECT id, email, name, passwordHash, role FROM users WHERE LOWER(email) = ?')
+    .get(normalizedEmail);
+
+  if (!user || !verifyPassword(String(password), user.passwordHash)) {
+    return res.status(401).json({ error: 'Invalid email or password.' });
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
+
+  db.prepare('INSERT INTO sessions (token, userId, expiresAt, createdAt) VALUES (?, ?, ?, ?)').run(
+    token,
+    user.id,
+    expiresAt,
+    now.toISOString()
+  );
+
+  res.cookie(SESSION_COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 14 * 24 * 60 * 60 * 1000
+  });
+
+  res.json({
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role
+    }
+  });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[SESSION_COOKIE];
+  if (token) {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  }
+  res.clearCookie(SESSION_COOKIE, { path: '/' });
+  res.json({ ok: true });
+});
+
+// Admin User Management endpoints
+app.get('/api/users', requireAdmin, (_req, res) => {
+  const users = db
+    .prepare('SELECT id, email, name, role, createdAt FROM users ORDER BY createdAt ASC')
+    .all();
+  res.json(users);
+});
+
+app.post('/api/users', requireAdmin, (req, res) => {
+  const { name, email, password, role = 'learner' } = req.body || {};
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ error: 'Name is required.' });
+  }
+  if (!email || !String(email).trim()) {
+    return res.status(400).json({ error: 'Email is required.' });
+  }
+  if (!password || String(password).length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+  const safeRole = role === 'admin' ? 'admin' : 'learner';
+  const normalizedEmail = String(email).trim().toLowerCase();
+
+  const existing = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(normalizedEmail);
+  if (existing) {
+    return res.status(409).json({ error: 'A user with this email already exists.' });
+  }
+
+  const userId = makeId('user');
+  const now = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO users (id, email, name, passwordHash, role, createdAt) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(userId, normalizedEmail, String(name).trim(), hashPassword(String(password)), safeRole, now);
+
+  const created = db
+    .prepare('SELECT id, email, name, role, createdAt FROM users WHERE id = ?')
+    .get(userId);
+  res.status(201).json(created);
+});
+
+app.patch('/api/users/:userId', requireAdmin, (req, res) => {
+  const existing = db.prepare('SELECT id, email, name, role FROM users WHERE id = ?').get(req.params.userId);
+  if (!existing) {
+    return res.status(404).json({ error: 'User not found.' });
+  }
+
+  const { name, role, password } = req.body || {};
+  const nextName = typeof name === 'string' && name.trim() ? name.trim() : existing.name;
+  const nextRole = role === 'admin' || role === 'learner' ? role : existing.role;
+
+  if (existing.id === req.user.id && nextRole !== 'admin') {
+    return res.status(400).json({ error: 'You cannot remove your own admin role.' });
+  }
+
+  db.prepare('UPDATE users SET name = ?, role = ? WHERE id = ?').run(nextName, nextRole, existing.id);
+
+  if (typeof password === 'string' && password.length > 0) {
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+    db.prepare('UPDATE users SET passwordHash = ? WHERE id = ?').run(hashPassword(password), existing.id);
+  }
+
+  const updated = db
+    .prepare('SELECT id, email, name, role, createdAt FROM users WHERE id = ?')
+    .get(existing.id);
+  res.json(updated);
+});
+
+app.delete('/api/users/:userId', requireAdmin, (req, res) => {
+  if (req.params.userId === req.user.id) {
+    return res.status(400).json({ error: 'You cannot delete your own account.' });
+  }
+  const info = db.prepare('DELETE FROM users WHERE id = ?').run(req.params.userId);
+  if (info.changes === 0) {
+    return res.status(404).json({ error: 'User not found.' });
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/courses', requireAuth, (req, res) => {
   const rows = db
     .prepare('SELECT * FROM courses ORDER BY sortOrder ASC, createdAt DESC')
     .all();
 
   const summaries = rows.map((course) => {
-    const payload = buildCoursePayload(course);
+    const payload = buildCoursePayload(course, req.user.id);
     return {
       id: payload.id,
       title: payload.title,
@@ -188,7 +397,7 @@ app.get('/api/courses', (_req, res) => {
   res.json(summaries);
 });
 
-app.post('/api/courses', (req, res) => {
+app.post('/api/courses', requireAdmin, (req, res) => {
   const { title, subtitle = '', description = '', category = 'General', coverImage = '' } = req.body || {};
   if (!title || typeof title !== 'string' || !title.trim()) {
     return res.status(400).json({ error: 'Course title is required.' });
@@ -242,15 +451,15 @@ app.post('/api/courses', (req, res) => {
   res.status(201).json(buildCoursePayload(created));
 });
 
-app.get('/api/courses/:courseId', (req, res) => {
+app.get('/api/courses/:courseId', requireAuth, (req, res) => {
   const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(req.params.courseId);
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
   }
-  res.json(buildCoursePayload(course));
+  res.json(buildCoursePayload(course, req.user.id));
 });
 
-app.patch('/api/courses/:courseId', (req, res) => {
+app.patch('/api/courses/:courseId', requireAdmin, (req, res) => {
   const existing = db.prepare('SELECT * FROM courses WHERE id = ?').get(req.params.courseId);
   if (!existing) {
     return res.status(404).json({ error: 'Course not found' });
@@ -274,7 +483,7 @@ app.patch('/api/courses/:courseId', (req, res) => {
   res.json(buildCoursePayload(updated));
 });
 
-app.delete('/api/courses/:courseId', (req, res) => {
+app.delete('/api/courses/:courseId', requireAdmin, (req, res) => {
   const info = db.prepare('DELETE FROM courses WHERE id = ?').run(req.params.courseId);
   if (info.changes === 0) {
     return res.status(404).json({ error: 'Course not found' });
@@ -283,7 +492,7 @@ app.delete('/api/courses/:courseId', (req, res) => {
 });
 
 // Create Module
-app.post('/api/courses/:courseId/modules', (req, res) => {
+app.post('/api/courses/:courseId/modules', requireAdmin, (req, res) => {
   const course = db.prepare('SELECT id FROM courses WHERE id = ?').get(req.params.courseId);
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
@@ -327,7 +536,7 @@ app.post('/api/courses/:courseId/modules', (req, res) => {
 });
 
 // Update Module
-app.patch('/api/modules/:moduleId', (req, res) => {
+app.patch('/api/modules/:moduleId', requireAdmin, (req, res) => {
   const mod = db.prepare('SELECT * FROM modules WHERE id = ?').get(req.params.moduleId);
   if (!mod) {
     return res.status(404).json({ error: 'Module not found' });
@@ -352,7 +561,7 @@ app.patch('/api/modules/:moduleId', (req, res) => {
 });
 
 // Delete Module
-app.delete('/api/modules/:moduleId', (req, res) => {
+app.delete('/api/modules/:moduleId', requireAdmin, (req, res) => {
   const mod = db.prepare('SELECT * FROM modules WHERE id = ?').get(req.params.moduleId);
   if (!mod) {
     return res.status(404).json({ error: 'Module not found' });
@@ -367,7 +576,7 @@ app.delete('/api/modules/:moduleId', (req, res) => {
 });
 
 // Reorder Modules
-app.put('/api/courses/:courseId/modules/reorder', (req, res) => {
+app.put('/api/courses/:courseId/modules/reorder', requireAdmin, (req, res) => {
   const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(req.params.courseId);
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
@@ -384,7 +593,7 @@ app.put('/api/courses/:courseId/modules/reorder', (req, res) => {
 });
 
 // Create Sub-Lesson inside Module
-app.post('/api/modules/:moduleId/lessons', (req, res) => {
+app.post('/api/modules/:moduleId/lessons', requireAdmin, (req, res) => {
   const mod = db.prepare('SELECT * FROM modules WHERE id = ?').get(req.params.moduleId);
   if (!mod) {
     return res.status(404).json({ error: 'Module not found' });
@@ -429,7 +638,7 @@ app.post('/api/modules/:moduleId/lessons', (req, res) => {
 });
 
 // Update Sub-Lesson
-app.patch('/api/lessons/:lessonId', (req, res) => {
+app.patch('/api/lessons/:lessonId', requireAdmin, (req, res) => {
   const lesson = db.prepare('SELECT * FROM lessons WHERE id = ?').get(req.params.lessonId);
   if (!lesson) {
     return res.status(404).json({ error: 'Lesson not found' });
@@ -454,7 +663,7 @@ app.patch('/api/lessons/:lessonId', (req, res) => {
 });
 
 // Delete Sub-Lesson
-app.delete('/api/lessons/:lessonId', (req, res) => {
+app.delete('/api/lessons/:lessonId', requireAdmin, (req, res) => {
   const lesson = db.prepare('SELECT * FROM lessons WHERE id = ?').get(req.params.lessonId);
   if (!lesson) {
     return res.status(404).json({ error: 'Lesson not found' });
@@ -469,7 +678,7 @@ app.delete('/api/lessons/:lessonId', (req, res) => {
 });
 
 // Reorder Sub-Lessons
-app.put('/api/modules/:moduleId/lessons/reorder', (req, res) => {
+app.put('/api/modules/:moduleId/lessons/reorder', requireAdmin, (req, res) => {
   const mod = db.prepare('SELECT * FROM modules WHERE id = ?').get(req.params.moduleId);
   if (!mod) {
     return res.status(404).json({ error: 'Module not found' });
@@ -486,7 +695,7 @@ app.put('/api/modules/:moduleId/lessons/reorder', (req, res) => {
 });
 
 // Progress tracking
-app.put('/api/courses/:courseId/progress', (req, res) => {
+app.put('/api/courses/:courseId/progress', requireAuth, (req, res) => {
   const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(req.params.courseId);
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
@@ -497,36 +706,36 @@ app.put('/api/courses/:courseId/progress', (req, res) => {
   }
 
   const existing = db
-    .prepare('SELECT visited, completed FROM progress WHERE courseId = ? AND itemKey = ?')
-    .get(course.id, itemKey);
+    .prepare('SELECT visited, completed FROM progress WHERE userId = ? AND courseId = ? AND itemKey = ?')
+    .get(req.user.id, course.id, itemKey);
 
   const nextVisited = typeof visited === 'boolean' ? (visited ? 1 : 0) : (existing?.visited ?? 1);
   const nextCompleted = typeof completed === 'boolean' ? (completed ? 1 : 0) : (existing?.completed ?? 0);
   const now = new Date().toISOString();
 
   db.prepare(`
-    INSERT INTO progress (courseId, itemKey, visited, completed, updatedAt)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(courseId, itemKey) DO UPDATE SET
+    INSERT INTO progress (userId, courseId, itemKey, visited, completed, updatedAt)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(userId, courseId, itemKey) DO UPDATE SET
       visited = excluded.visited,
       completed = excluded.completed,
       updatedAt = excluded.updatedAt
-  `).run(course.id, itemKey, nextVisited, nextCompleted, now);
+  `).run(req.user.id, course.id, itemKey, nextVisited, nextCompleted, now);
 
-  res.json(buildCoursePayload(course));
+  res.json(buildCoursePayload(course, req.user.id));
 });
 
-app.post('/api/courses/:courseId/progress/reset', (req, res) => {
+app.post('/api/courses/:courseId/progress/reset', requireAuth, (req, res) => {
   const course = db.prepare('SELECT * FROM courses WHERE id = ?').get(req.params.courseId);
   if (!course) {
     return res.status(404).json({ error: 'Course not found' });
   }
-  db.prepare('DELETE FROM progress WHERE courseId = ?').run(course.id);
-  res.json(buildCoursePayload(course));
+  db.prepare('DELETE FROM progress WHERE userId = ? AND courseId = ?').run(req.user.id, course.id);
+  res.json(buildCoursePayload(course, req.user.id));
 });
 
 // File upload endpoint (Images, Videos, Downloadable Files)
-app.post('/api/upload', upload.single('file'), (req, res) => {
+app.post('/api/upload', requireAdmin, upload.single('file'), (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'No file uploaded' });
   }

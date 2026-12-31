@@ -4,17 +4,22 @@ import {
   BookOpen,
   Edit3,
   Layers,
+  LogOut,
   Plus,
   Search,
-  Trash2
+  Trash2,
+  Users
 } from 'lucide-react';
-import type { CourseSummary } from '../types';
+import type { CourseSummary, User } from '../types';
 import { CourseModal } from './CourseModal';
 
 interface HomePageProps {
+  user: User;
   courses: CourseSummary[];
   loading: boolean;
   onOpenCourse: (courseId: string, startEditing?: boolean) => void;
+  onOpenUsers: () => void;
+  onLogout: () => void;
   onCreateCourse: (values: {
     title: string;
     subtitle: string;
@@ -36,13 +41,17 @@ interface HomePageProps {
 }
 
 export function HomePage({
+  user,
   courses,
   loading,
   onOpenCourse,
+  onOpenUsers,
+  onLogout,
   onCreateCourse,
   onUpdateCourse,
   onDeleteCourse
 }: HomePageProps) {
+  const isAdmin = user.role === 'admin';
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [modalState, setModalState] = useState<
@@ -89,15 +98,46 @@ export function HomePage({
             </div>
           </div>
 
-          <button
-            type="button"
-            id="btn-new-course"
-            className="btn btn-primary"
-            onClick={() => setModalState({ open: true, mode: 'create' })}
-          >
-            <Plus size={16} />
-            <span>New Course</span>
-          </button>
+          <div className="home-header-actions">
+            <div className="user-pill" title={user.email}>
+              <span className="user-pill-name">{user.name}</span>
+              <span className={`role-tag ${isAdmin ? 'admin' : 'learner'}`}>
+                {isAdmin ? 'Admin' : 'Learner'}
+              </span>
+            </div>
+            {isAdmin ? (
+              <>
+                <button
+                  type="button"
+                  id="btn-manage-users"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onOpenUsers}
+                >
+                  <Users size={15} />
+                  <span>Manage Users</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-new-course"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setModalState({ open: true, mode: 'create' })}
+                >
+                  <Plus size={16} />
+                  <span>New Course</span>
+                </button>
+              </>
+            ) : null}
+            <button
+              type="button"
+              id="btn-logout"
+              className="btn btn-ghost btn-sm"
+              title="Sign out"
+              onClick={onLogout}
+            >
+              <LogOut size={15} />
+              <span className="hide-sm">Sign Out</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -224,43 +264,45 @@ export function HomePage({
                       <ArrowRight size={14} />
                     </button>
 
-                    <div className="course-card-secondary-actions">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title="Edit course content"
-                        aria-label={`Edit ${course.title} content`}
-                        onClick={() => onOpenCourse(course.id, true)}
-                      >
-                        <Edit3 size={15} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title="Edit course metadata"
-                        aria-label={`Edit ${course.title} metadata`}
-                        onClick={() => setModalState({ open: true, mode: 'edit', course })}
-                      >
-                        <Layers size={15} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn danger"
-                        title="Delete course"
-                        aria-label={`Delete ${course.title}`}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Delete "${course.title}" and all of its modules and lessons?`
-                            )
-                          ) {
-                            void onDeleteCourse(course.id);
-                          }
-                        }}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
+                    {isAdmin ? (
+                      <div className="course-card-secondary-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Edit course content"
+                          aria-label={`Edit ${course.title} content`}
+                          onClick={() => onOpenCourse(course.id, true)}
+                        >
+                          <Edit3 size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Edit course metadata"
+                          aria-label={`Edit ${course.title} metadata`}
+                          onClick={() => setModalState({ open: true, mode: 'edit', course })}
+                        >
+                          <Layers size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          title="Delete course"
+                          aria-label={`Delete ${course.title}`}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Delete "${course.title}" and all of its modules and lessons?`
+                              )
+                            ) {
+                              void onDeleteCourse(course.id);
+                            }
+                          }}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               </article>

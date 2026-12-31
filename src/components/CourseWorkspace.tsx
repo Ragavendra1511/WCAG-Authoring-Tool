@@ -21,7 +21,7 @@ import {
   X
 } from 'lucide-react';
 import { api } from '../api';
-import type { ActiveNode, CourseDetail, LessonBlock, ModuleItem } from '../types';
+import type { ActiveNode, CourseDetail, LessonBlock, ModuleItem, User } from '../types';
 import { blocksToMarkdown } from '../utils/markdownBlocks';
 import { BlockRenderer } from './BlockRenderer';
 import { CourseModal } from './CourseModal';
@@ -38,6 +38,7 @@ interface FlatNavItem {
 }
 
 interface CourseWorkspaceProps {
+  user: User;
   course: CourseDetail;
   initialEditing?: boolean;
   onBackHome: () => void;
@@ -56,12 +57,14 @@ function getDefaultActiveNode(course: CourseDetail): ActiveNode | null {
 }
 
 export function CourseWorkspace({
+  user,
   course,
   initialEditing = false,
   onBackHome,
   onCourseUpdated
 }: CourseWorkspaceProps) {
-  const [editMode, setEditMode] = useState(initialEditing);
+  const isAdmin = user.role === 'admin';
+  const [editMode, setEditMode] = useState(isAdmin && initialEditing);
   const [activeNode, setActiveNode] = useState<ActiveNode | null>(() => getDefaultActiveNode(course));
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
@@ -273,27 +276,31 @@ export function CourseWorkspace({
             <Download size={14} />
             <span className="hide-sm">Export .md</span>
           </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            title="Course settings"
-            onClick={() => setCourseMetaOpen(true)}
-          >
-            <Settings size={14} />
-            <span className="hide-sm">Settings</span>
-          </button>
-          <button
-            type="button"
-            id="btn-toggle-edit-mode"
-            className={`btn btn-sm ${editMode ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => {
-              setDetailsOpen(false);
-              setEditMode((v) => !v);
-            }}
-          >
-            {editMode ? <Eye size={14} /> : <Edit3 size={14} />}
-            <span>{editMode ? 'Reader View' : 'Edit Course'}</span>
-          </button>
+          {isAdmin ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                title="Course settings"
+                onClick={() => setCourseMetaOpen(true)}
+              >
+                <Settings size={14} />
+                <span className="hide-sm">Settings</span>
+              </button>
+              <button
+                type="button"
+                id="btn-toggle-edit-mode"
+                className={`btn btn-sm ${editMode ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => {
+                  setDetailsOpen(false);
+                  setEditMode((v) => !v);
+                }}
+              >
+                {editMode ? <Eye size={14} /> : <Edit3 size={14} />}
+                <span>{editMode ? 'Reader View' : 'Edit Course'}</span>
+              </button>
+            </>
+          ) : null}
         </div>
       </header>
 
