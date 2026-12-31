@@ -272,7 +272,12 @@ function normalizeImportedBlocks(rawBlocks) {
           type: 'callout',
           variant: ['info', 'tip', 'note', 'warning'].includes(blk.variant) ? blk.variant : 'info',
           title: typeof blk.title === 'string' && blk.title.trim() ? blk.title : 'Introduction:',
-          markdown: typeof blk.markdown === 'string' ? blk.markdown : ''
+          markdown: typeof blk.markdown === 'string' ? blk.markdown : '',
+          maxHeight:
+            typeof blk.maxHeight === 'number' && blk.maxHeight > 0
+              ? Math.round(blk.maxHeight)
+              : undefined,
+          collapsible: blk.collapsible ? true : undefined
         });
         break;
       case 'image':

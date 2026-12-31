@@ -23,6 +23,8 @@ export type LessonBlock =
       variant?: CalloutVariant;
       title: string;
       markdown: string;
+      maxHeight?: number;
+      collapsible?: boolean;
     }
   | {
       id: string;

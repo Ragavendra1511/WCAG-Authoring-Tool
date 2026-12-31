@@ -495,6 +495,84 @@ export function LessonEditor({
                         </select>
                       </div>
                     </div>
+
+                    <div className="callout-sizing-row">
+                      <div className="field-group">
+                        <label>Max Height (px, scrollable)</label>
+                        <input
+                          type="number"
+                          min={100}
+                          max={1200}
+                          className="input-field"
+                          value={block.maxHeight ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value ? Number(e.target.value) : undefined;
+                            updateBlock(index, {
+                              maxHeight:
+                                val && Number.isFinite(val) && val > 0 ? Math.round(val) : undefined
+                            });
+                          }}
+                          placeholder="Auto (no limit)"
+                        />
+                      </div>
+                      <div className="field-group image-presets-group">
+                        <label>Quick Scroll Height</label>
+                        <div className="image-preset-btns">
+                          <button
+                            type="button"
+                            className={`preset-chip ${!block.maxHeight ? 'active' : ''}`}
+                            onClick={() => updateBlock(index, { maxHeight: undefined })}
+                          >
+                            Auto
+                          </button>
+                          <button
+                            type="button"
+                            className={`preset-chip ${block.maxHeight === 200 ? 'active' : ''}`}
+                            onClick={() => updateBlock(index, { maxHeight: 200 })}
+                          >
+                            Compact (200px)
+                          </button>
+                          <button
+                            type="button"
+                            className={`preset-chip ${block.maxHeight === 300 ? 'active' : ''}`}
+                            onClick={() => updateBlock(index, { maxHeight: 300 })}
+                          >
+                            Transcript (300px)
+                          </button>
+                          <button
+                            type="button"
+                            className={`preset-chip ${block.maxHeight === 420 ? 'active' : ''}`}
+                            onClick={() => updateBlock(index, { maxHeight: 420 })}
+                          >
+                            Tall (420px)
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="decorative-toggle-row">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(block.collapsible)}
+                        onChange={(e) =>
+                          updateBlock(index, {
+                            collapsible: e.target.checked ? true : undefined
+                          })
+                        }
+                      />
+                      <span>
+                        Collapsible callout (starts collapsed with Show/Hide toggle — ideal for video
+                        transcripts)
+                      </span>
+                    </label>
+
+                    {block.maxHeight ? (
+                      <span className="field-hint">
+                        WCAG keyboard scrolling enabled (<code>tabIndex=&quot;0&quot;</code>,{' '}
+                        <code>role=&quot;region&quot;</code>, arrow/page keys).
+                      </span>
+                    ) : null}
+
                     <div className="field-group">
                       <label>Callout Body (type <code>/</code> for commands)</label>
                       <MarkdownToolbar

@@ -27,7 +27,17 @@ export function blocksToMarkdown(blocks: LessonBlock[]): string {
         case 'callout': {
           const variant = block.variant || 'info';
           const title = block.title || 'Introduction:';
-          return `:::callout{title="${escapeAttr(title)}" variant="${escapeAttr(variant)}"}\n${block.markdown.trim()}\n:::`;
+          const attrs = [
+            `title="${escapeAttr(title)}"`,
+            `variant="${escapeAttr(variant)}"`
+          ];
+          if (typeof block.maxHeight === 'number' && block.maxHeight > 0) {
+            attrs.push(`maxHeight="${Math.round(block.maxHeight)}"`);
+          }
+          if (block.collapsible) {
+            attrs.push('collapsible="true"');
+          }
+          return `:::callout{${attrs.join(' ')}}\n${block.markdown.trim()}\n:::`;
         }
         case 'image': {
           const altText = block.decorative ? '' : (block.alt || '').trim();
@@ -115,12 +125,18 @@ export function markdownToBlocks(markdown: string): LessonBlock[] {
         const variant = (['info', 'tip', 'note', 'warning'].includes(attrs.variant)
           ? attrs.variant
           : 'info') as CalloutVariant;
+        const parsedMaxHeight = attrs.maxHeight ? Number(attrs.maxHeight) : undefined;
         blocks.push({
           id: makeBlockId(),
           type: 'callout',
           variant,
           title: attrs.title || 'Introduction:',
-          markdown: body
+          markdown: body,
+          maxHeight:
+            parsedMaxHeight && Number.isFinite(parsedMaxHeight) && parsedMaxHeight > 0
+              ? Math.round(parsedMaxHeight)
+              : undefined,
+          collapsible: attrs.collapsible === 'true' ? true : undefined
         });
       } else if (kind === 'image') {
         const parsedWidth = attrs.width ? Number(attrs.width) : undefined;

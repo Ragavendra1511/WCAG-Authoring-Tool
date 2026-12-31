@@ -1,4 +1,14 @@
-import { AlertTriangle, Bookmark, Download, FileText, Info, Lightbulb, Play } from 'lucide-react';
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  Bookmark,
+  ChevronDown,
+  Download,
+  FileText,
+  Info,
+  Lightbulb,
+  Play
+} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { CalloutVariant, LessonBlock } from '../types';
@@ -19,6 +29,74 @@ function CalloutIcon({ variant }: { variant: CalloutVariant }) {
     default:
       return <Info size={16} strokeWidth={2.2} />;
   }
+}
+
+type CalloutBlockData = Extract<LessonBlock, { type: 'callout' }>;
+
+function CalloutBlock({ block }: { block: CalloutBlockData }) {
+  const variant = block.variant || 'info';
+  const titleText = (block.title || 'Introduction:').trim() || 'Introduction:';
+  const cleanLabel = titleText.replace(/:$/, '') || 'content';
+  const hasMaxHeight = typeof block.maxHeight === 'number' && block.maxHeight > 0;
+  const isCollapsible = Boolean(block.collapsible);
+  const [expanded, setExpanded] = useState(!isCollapsible);
+
+  const titleId = `callout-title-${block.id}`;
+  const regionId = `callout-region-${block.id}`;
+
+  return (
+    <section
+      className={`block-callout callout-${variant} ${isCollapsible ? 'is-collapsible' : ''}`}
+      aria-labelledby={titleId}
+    >
+      <div className="callout-badge">
+        <span className="callout-badge-icon" aria-hidden="true">
+          <CalloutIcon variant={variant} />
+        </span>
+        <span id={titleId} className="callout-badge-title">
+          {titleText}
+        </span>
+      </div>
+
+      <div className={`callout-card ${isCollapsible && !expanded ? 'collapsed' : ''}`}>
+        {isCollapsible ? (
+          <button
+            type="button"
+            className="callout-collapse-toggle"
+            aria-expanded={expanded}
+            aria-controls={regionId}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            <span>{expanded ? `Hide ${cleanLabel}` : `Show ${cleanLabel}`}</span>
+            <ChevronDown
+              size={16}
+              className={`callout-collapse-caret ${expanded ? 'open' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+        ) : null}
+
+        {!isCollapsible || expanded ? (
+          <div
+            id={regionId}
+            className={hasMaxHeight ? 'callout-scroll-region' : 'callout-body-plain'}
+            tabIndex={hasMaxHeight ? 0 : undefined}
+            role={hasMaxHeight ? 'region' : undefined}
+            aria-labelledby={hasMaxHeight ? titleId : undefined}
+            style={
+              hasMaxHeight
+                ? { maxHeight: `min(${Math.round(block.maxHeight!)}px, 60dvh)` }
+                : undefined
+            }
+          >
+            <div className="markdown-body">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.markdown}</ReactMarkdown>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
 }
 
 export function BlockRenderer({ blocks }: BlockRendererProps) {
@@ -42,26 +120,7 @@ export function BlockRenderer({ blocks }: BlockRendererProps) {
         }
 
         if (block.type === 'callout') {
-          const variant = block.variant || 'info';
-          return (
-            <section
-              key={block.id}
-              className={`block-callout callout-${variant}`}
-              aria-label={block.title || 'Callout'}
-            >
-              <div className="callout-badge">
-                <span className="callout-badge-icon" aria-hidden="true">
-                  <CalloutIcon variant={variant} />
-                </span>
-                <span className="callout-badge-title">{block.title || 'Introduction:'}</span>
-              </div>
-              <div className="callout-card">
-                <div className="markdown-body">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.markdown}</ReactMarkdown>
-                </div>
-              </div>
-            </section>
-          );
+          return <CalloutBlock key={block.id} block={block} />;
         }
 
         if (block.type === 'image') {
