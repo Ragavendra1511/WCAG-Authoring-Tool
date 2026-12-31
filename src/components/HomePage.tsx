@@ -9,9 +9,12 @@ import {
   LogOut,
   Plus,
   Search,
+  Smartphone,
   Trash2,
-  Users
+  Users,
+  X
 } from 'lucide-react';
+import { promptPwaInstall, usePwaState } from '../pwa';
 import type { CourseSummary, User } from '../types';
 import { CourseAccessModal } from './CourseAccessModal';
 import { CourseModal } from './CourseModal';
@@ -59,9 +62,11 @@ export function HomePage({
   onDeleteCourse
 }: HomePageProps) {
   const isAdmin = user.role === 'admin';
+  const pwa = usePwaState();
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [accessCourse, setAccessCourse] = useState<CourseSummary | null>(null);
   const [modalState, setModalState] = useState<
     | { open: false }
@@ -192,6 +197,26 @@ export function HomePage({
                     <KeyRound size={15} />
                     <span>Change Password</span>
                   </button>
+
+                  {!pwa.isInstalled ? (
+                    <button
+                      type="button"
+                      id="btn-install-pwa"
+                      className="user-dropdown-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void promptPwaInstall().then((outcome) => {
+                          if (outcome === 'manual') {
+                            setInstallHelpOpen(true);
+                          }
+                        });
+                      }}
+                    >
+                      <Smartphone size={15} />
+                      <span>Install App</span>
+                    </button>
+                  ) : null}
 
                   <div className="user-dropdown-divider" />
 
@@ -431,6 +456,54 @@ export function HomePage({
         onClose={() => setAccessCourse(null)}
         onSaved={onRefreshCourses}
       />
+
+      {installHelpOpen ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="install-help-title"
+        >
+          <div className="modal-card">
+            <div className="modal-header">
+              <div className="modal-title-with-icon">
+                <Smartphone size={18} />
+                <h2 id="install-help-title">Install Course Studio</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close modal"
+                onClick={() => setInstallHelpOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-form">
+              {pwa.isIos ? (
+                <p className="muted-text">
+                  In Safari on iPhone or iPad, tap the <strong>Share</strong> button at the bottom
+                  of your screen, then choose <strong>Add to Home Screen</strong>.
+                </p>
+              ) : (
+                <p className="muted-text">
+                  In Chrome or Edge, click the <strong>Install</strong> icon in the address bar (or
+                  open your browser menu and select <strong>Install Course Studio</strong>).
+                </p>
+              )}
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setInstallHelpOpen(false)}
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

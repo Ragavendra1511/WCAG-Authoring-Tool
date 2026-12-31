@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
+import { WifiOff } from 'lucide-react';
 import { api } from './api';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { CourseWorkspace } from './components/CourseWorkspace';
 import { HomePage } from './components/HomePage';
 import { LoginPage } from './components/LoginPage';
 import { UsersModal } from './components/UsersModal';
+import { usePwaState } from './pwa';
 import type { CourseDetail, CourseSummary, User } from './types';
 
 export function App() {
+  const pwa = usePwaState();
   const [user, setUser] = useState<User | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -141,40 +144,57 @@ export function App() {
     await loadCourses();
   };
 
+  const offlineBanner = !pwa.isOnline ? (
+    <div className="offline-banner" role="status">
+      <WifiOff size={15} />
+      <span>You are offline — reconnect to load or save course updates.</span>
+    </div>
+  ) : null;
+
   if (checkingAuth) {
     return (
-      <div className="login-shell">
-        <div className="catalog-empty">Loading Course Studio...</div>
-      </div>
+      <>
+        {offlineBanner}
+        <div className="login-shell">
+          <div className="catalog-empty">Loading Course Studio...</div>
+        </div>
+      </>
     );
   }
 
   if (!user) {
     return (
-      <LoginPage
-        needsSetup={needsSetup}
-        onLoggedIn={(u) => {
-          setNeedsSetup(false);
-          setUser(u);
-        }}
-      />
+      <>
+        {offlineBanner}
+        <LoginPage
+          needsSetup={needsSetup}
+          onLoggedIn={(u) => {
+            setNeedsSetup(false);
+            setUser(u);
+          }}
+        />
+      </>
     );
   }
 
   if (activeCourse) {
     return (
-      <CourseWorkspace
-        user={user}
-        course={activeCourse}
-        initialEditing={startEditing}
-        onBackHome={handleBackHome}
-        onCourseUpdated={(updated) => setActiveCourse(updated)}
-      />
+      <>
+        {offlineBanner}
+        <CourseWorkspace
+          user={user}
+          course={activeCourse}
+          initialEditing={startEditing}
+          onBackHome={handleBackHome}
+          onCourseUpdated={(updated) => setActiveCourse(updated)}
+        />
+      </>
     );
   }
 
   return (
     <>
+      {offlineBanner}
       {error ? (
         <div className="global-error-banner" role="alert">
           {error}

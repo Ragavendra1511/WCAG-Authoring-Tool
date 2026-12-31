@@ -2148,3 +2148,16 @@ a {
   font-size: 0.78rem;
   color: var(--text-muted);
 }
+
+.offline-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #fffbeb;
+  color: #92400e;
+  border-bottom: 1px solid #fde68a;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
