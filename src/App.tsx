@@ -8,6 +8,7 @@ import type { CourseDetail, CourseSummary, User } from './types';
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -17,10 +18,14 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api
-      .me()
-      .then((res) => setUser(res.user))
-      .catch(() => setUser(null))
+    Promise.all([
+      api.setupStatus().catch(() => ({ needsSetup: false })),
+      api.me().catch(() => null)
+    ])
+      .then(([status, meRes]) => {
+        setNeedsSetup(status.needsSetup);
+        setUser(meRes ? meRes.user : null);
+      })
       .finally(() => setCheckingAuth(false));
   }, []);
 
@@ -142,7 +147,15 @@ export function App() {
   }
 
   if (!user) {
-    return <LoginPage onLoggedIn={(u) => setUser(u)} />;
+    return (
+      <LoginPage
+        needsSetup={needsSetup}
+        onLoggedIn={(u) => {
+          setNeedsSetup(false);
+          setUser(u);
+        }}
+      />
+    );
   }
 
   if (activeCourse) {

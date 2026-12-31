@@ -258,6 +258,71 @@ app.get('/api/health', (_req, res) => {
 });
 
 // Authentication endpoints
+app.get('/api/auth/setup-status', async (_req, res, next) => {
+  try {
+    const row = await queryGet('SELECT COUNT(*) AS count FROM users');
+    res.json({ needsSetup: Number(row?.count || 0) === 0 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/auth/setup', async (req, res, next) => {
+  try {
+    const row = await queryGet('SELECT COUNT(*) AS count FROM users');
+    if (Number(row?.count || 0) > 0) {
+      return res.status(403).json({ error: 'Initial setup has already been completed.' });
+    }
+
+    const { name, email, password } = req.body || {};
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Full name is required.' });
+    }
+    if (!email || !String(email).trim()) {
+      return res.status(400).json({ error: 'Email is required.' });
+    }
+    if (!password || String(password).length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+    }
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const userId = makeId('user');
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    await execute(
+      'INSERT INTO users (id, email, name, passwordHash, role, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
+      [userId, normalizedEmail, String(name).trim(), hashPassword(String(password)), 'admin', nowIso]
+    );
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
+    await execute(
+      'INSERT INTO sessions (token, userId, expiresAt, createdAt) VALUES (?, ?, ?, ?)',
+      [token, userId, expiresAt, nowIso]
+    );
+
+    res.cookie(SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: req.secure,
+      path: '/',
+      maxAge: 14 * 24 * 60 * 60 * 1000
+    });
+
+    res.status(201).json({
+      user: {
+        id: userId,
+        email: normalizedEmail,
+        name: String(name).trim(),
+        role: 'admin'
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/api/auth/me', async (req, res, next) => {
   try {
     const user = await getSessionUser(req);

@@ -1914,3 +1914,31 @@ a {
     grid-template-columns: 1fr;
   }
 }
+
+.editor-success {
+  background: #ecf7ef;
+  color: #166534;
+  border: 1px solid #b7dfc3;
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  font-size: 0.875rem;
+}
+
+.user-row-wrap {
+  border-bottom: 1px solid #eef2f6;
+}
+
+.user-row-wrap:last-child {
+  border-bottom: none;
+}
+
+.user-row-wrap .user-row {
+  border-bottom: none;
+}
+
+.user-password-reset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 12px;
+}

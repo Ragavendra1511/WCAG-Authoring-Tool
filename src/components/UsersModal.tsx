@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Loader2, Shield, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { KeyRound, Loader2, Shield, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../api';
 import type { User, UserRole } from '../types';
 
@@ -13,12 +13,16 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<UserRole>('learner');
   const [creating, setCreating] = useState(false);
+
+  const [resetUserId, setResetUserId] = useState<string | null>(null);
+  const [resetPasswordVal, setResetPasswordVal] = useState('');
 
   const loadUsers = async () => {
     setLoading(true);
@@ -35,6 +39,9 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
 
   useEffect(() => {
     if (open) {
+      setStatusMessage(null);
+      setResetUserId(null);
+      setResetPasswordVal('');
       void loadUsers();
     }
   }, [open]);
@@ -43,6 +50,7 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setStatusMessage(null);
     if (!name.trim() || !email.trim() || password.length < 6) {
       setError('Name, email, and a password of at least 6 characters are required.');
       return;
@@ -61,6 +69,7 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
       setEmail('');
       setPassword('');
       setRole('learner');
+      setStatusMessage(`Added ${created.name} (${created.role}).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create user');
     } finally {
@@ -70,6 +79,8 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
 
   const handleRoleToggle = async (target: User) => {
     const nextRole: UserRole = target.role === 'admin' ? 'learner' : 'admin';
+    setError(null);
+    setStatusMessage(null);
     try {
       const updated = await api.updateUser(target.id, { role: nextRole });
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
@@ -78,8 +89,27 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
     }
   };
 
+  const handlePasswordReset = async (target: User) => {
+    if (resetPasswordVal.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    setError(null);
+    setStatusMessage(null);
+    try {
+      await api.updateUser(target.id, { password: resetPasswordVal });
+      setResetUserId(null);
+      setResetPasswordVal('');
+      setStatusMessage(`Password updated for ${target.email}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update password');
+    }
+  };
+
   const handleDelete = async (target: User) => {
     if (!window.confirm(`Remove user "${target.name}" (${target.email})?`)) return;
+    setError(null);
+    setStatusMessage(null);
     try {
       await api.deleteUser(target.id);
       setUsers((prev) => prev.filter((u) => u.id !== target.id));
@@ -105,6 +135,12 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
           {error ? (
             <div className="editor-error" role="alert">
               {error}
+            </div>
+          ) : null}
+
+          {statusMessage ? (
+            <div className="editor-success" role="status">
+              {statusMessage}
             </div>
           ) : null}
 
@@ -172,36 +208,80 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
               <div className="users-list">
                 {users.map((u) => {
                   const isSelf = u.id === currentUserId;
+                  const isResetting = resetUserId === u.id;
                   return (
-                    <div key={u.id} className="user-row">
-                      <div className="user-row-info">
-                        <div className="user-row-name">
-                          <span>{u.name}</span>
-                          {isSelf ? <span className="user-self-tag">You</span> : null}
+                    <div key={u.id} className="user-row-wrap">
+                      <div className="user-row">
+                        <div className="user-row-info">
+                          <div className="user-row-name">
+                            <span>{u.name}</span>
+                            {isSelf ? <span className="user-self-tag">You</span> : null}
+                          </div>
+                          <span className="user-row-email">{u.email}</span>
                         </div>
-                        <span className="user-row-email">{u.email}</span>
+                        <div className="user-row-actions">
+                          <button
+                            type="button"
+                            className={`role-badge ${u.role === 'admin' ? 'admin' : 'learner'}`}
+                            disabled={isSelf}
+                            title={isSelf ? 'Cannot change your own role' : 'Click to toggle role'}
+                            onClick={() => void handleRoleToggle(u)}
+                          >
+                            {u.role === 'admin' ? <Shield size={12} /> : null}
+                            <span>{u.role === 'admin' ? 'Admin' : 'Learner'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title={`Change password for ${u.name}`}
+                            onClick={() => {
+                              setResetUserId(isResetting ? null : u.id);
+                              setResetPasswordVal('');
+                              setError(null);
+                            }}
+                          >
+                            <KeyRound size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn danger"
+                            disabled={isSelf}
+                            title={isSelf ? 'Cannot delete yourself' : `Delete ${u.name}`}
+                            onClick={() => void handleDelete(u)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
                       </div>
-                      <div className="user-row-actions">
-                        <button
-                          type="button"
-                          className={`role-badge ${u.role === 'admin' ? 'admin' : 'learner'}`}
-                          disabled={isSelf}
-                          title={isSelf ? 'Cannot change your own role' : 'Click to toggle role'}
-                          onClick={() => void handleRoleToggle(u)}
-                        >
-                          {u.role === 'admin' ? <Shield size={12} /> : null}
-                          <span>{u.role === 'admin' ? 'Admin' : 'Learner'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn danger"
-                          disabled={isSelf}
-                          title={isSelf ? 'Cannot delete yourself' : `Delete ${u.name}`}
-                          onClick={() => void handleDelete(u)}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
+                      {isResetting ? (
+                        <div className="user-password-reset-row">
+                          <input
+                            type="password"
+                            className="input-field"
+                            value={resetPasswordVal}
+                            onChange={(e) => setResetPasswordVal(e.target.value)}
+                            placeholder="New password (min 6 chars)"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => void handlePasswordReset(u)}
+                          >
+                            Update
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => {
+                              setResetUserId(null);
+                              setResetPasswordVal('');
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}

@@ -1,26 +1,56 @@
 import { useState } from 'react';
-import { BookOpen, Loader2, Lock } from 'lucide-react';
+import { BookOpen, Loader2, Lock, ShieldCheck } from 'lucide-react';
 import { api } from '../api';
 import type { User } from '../types';
 
 interface LoginPageProps {
+  needsSetup: boolean;
   onLoggedIn: (user: User) => void;
 }
 
-export function LoginPage({ onLoggedIn }: LoginPageProps) {
+export function LoginPage({ needsSetup, onLoggedIn }: LoginPageProps) {
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
+
+    if (needsSetup) {
+      if (!name.trim() || !email.trim() || password.length < 8) {
+        setError('Full name, email, and a password of at least 8 characters are required.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+      setLoading(true);
+      try {
+        const res = await api.setupAdmin({
+          name: name.trim(),
+          email: email.trim(),
+          password
+        });
+        onLoggedIn(res.user);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Admin setup failed');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (!email.trim() || !password) {
       setError('Please enter your email and password.');
       return;
     }
+
     setLoading(true);
-    setError(null);
     try {
       const res = await api.login(email.trim(), password);
       onLoggedIn(res.user);
@@ -29,12 +59,6 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
     } finally {
       setLoading(false);
     }
-  };
-
-  const fillDemo = (demoEmail: string, demoPassword: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    setError(null);
   };
 
   return (
@@ -46,7 +70,11 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
           </div>
           <div>
             <h1 className="login-title">Course Studio</h1>
-            <p className="login-subtitle">Sign in to access your courses</p>
+            <p className="login-subtitle">
+              {needsSetup
+                ? 'Create your initial administrator account'
+                : 'Sign in to access your courses'}
+            </p>
           </div>
         </div>
 
@@ -54,6 +82,22 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
           {error ? (
             <div className="editor-error" role="alert">
               {error}
+            </div>
+          ) : null}
+
+          {needsSetup ? (
+            <div className="field-group">
+              <label htmlFor="setup-name">Full Name</label>
+              <input
+                id="setup-name"
+                type="text"
+                className="input-field"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your name"
+                autoComplete="name"
+                autoFocus
+              />
             </div>
           ) : null}
 
@@ -67,12 +111,14 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
               autoComplete="email"
-              autoFocus
+              autoFocus={!needsSetup}
             />
           </div>
 
           <div className="field-group">
-            <label htmlFor="login-password">Password</label>
+            <label htmlFor="login-password">
+              {needsSetup ? 'Password (min 8 characters)' : 'Password'}
+            </label>
             <input
               id="login-password"
               type="password"
@@ -80,35 +126,49 @@ export function LoginPage({ onLoggedIn }: LoginPageProps) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              autoComplete="current-password"
+              autoComplete={needsSetup ? 'new-password' : 'current-password'}
             />
           </div>
 
-          <button type="submit" id="btn-login-submit" className="btn btn-primary full-width" disabled={loading}>
-            {loading ? <Loader2 size={16} className="spin" /> : <Lock size={15} />}
-            <span>{loading ? 'Signing in...' : 'Sign In'}</span>
+          {needsSetup ? (
+            <div className="field-group">
+              <label htmlFor="setup-confirm-password">Confirm Password</label>
+              <input
+                id="setup-confirm-password"
+                type="password"
+                className="input-field"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter password"
+                autoComplete="new-password"
+              />
+            </div>
+          ) : null}
+
+          <button
+            type="submit"
+            id="btn-login-submit"
+            className="btn btn-primary full-width"
+            disabled={loading}
+          >
+            {loading ? (
+              <Loader2 size={16} className="spin" />
+            ) : needsSetup ? (
+              <ShieldCheck size={16} />
+            ) : (
+              <Lock size={15} />
+            )}
+            <span>
+              {loading
+                ? needsSetup
+                  ? 'Creating Admin...'
+                  : 'Signing in...'
+                : needsSetup
+                  ? 'Create Admin Account'
+                  : 'Sign In'}
+            </span>
           </button>
         </form>
-
-        <div className="login-demo-box">
-          <span className="login-demo-label">Demo Accounts (click to fill):</span>
-          <div className="login-demo-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              onClick={() => fillDemo('admin@coursestudio.local', 'admin123')}
-            >
-              Admin
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-xs"
-              onClick={() => fillDemo('learner@coursestudio.local', 'learner123')}
-            >
-              Learner (Read-Only)
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );

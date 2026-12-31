@@ -22,6 +22,14 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  setupStatus: () => request<{ needsSetup: boolean }>('/api/auth/setup-status'),
+
+  setupAdmin: (input: { name: string; email: string; password: string }) =>
+    request<{ user: User }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+
   me: () => request<{ user: User }>('/api/auth/me'),
 
   login: (email: string, password: string) =>

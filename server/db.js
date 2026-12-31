@@ -1,34 +1,41 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@libsql/client';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const dataDir = path.join(rootDir, 'data');
-const uploadsDir = path.join(dataDir, 'uploads');
-
-fs.mkdirSync(uploadsDir, { recursive: true });
+const seedDir = path.join(rootDir, 'public', 'seed');
 
 const useTurso = Boolean(process.env.TURSO_DATABASE_URL);
 let tursoClient = null;
 let localDb = null;
 
-if (useTurso) {
-  tursoClient = createClient({
-    url: process.env.TURSO_DATABASE_URL,
-    authToken: process.env.TURSO_AUTH_TOKEN
-  });
-} else {
-  const dbPath = path.join(dataDir, 'courses.db');
-  localDb = new DatabaseSync(dbPath);
-  localDb.exec('PRAGMA foreign_keys = ON;');
-  localDb.exec('PRAGMA journal_mode = WAL;');
+async function ensureDbClient() {
+  if (useTurso) {
+    if (!tursoClient) {
+      tursoClient = createClient({
+        url: process.env.TURSO_DATABASE_URL,
+        authToken: process.env.TURSO_AUTH_TOKEN
+      });
+    }
+    return;
+  }
+
+  if (!localDb) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const { DatabaseSync } = await import('node:sqlite');
+    const dbPath = path.join(dataDir, 'courses.db');
+    localDb = new DatabaseSync(dbPath);
+    localDb.exec('PRAGMA foreign_keys = ON;');
+    localDb.exec('PRAGMA journal_mode = WAL;');
+  }
 }
 
 export async function queryAll(sql, params = []) {
+  await ensureDbClient();
   if (useTurso) {
     const res = await tursoClient.execute({ sql, args: params });
     return res.rows;
@@ -37,6 +44,7 @@ export async function queryAll(sql, params = []) {
 }
 
 export async function queryGet(sql, params = []) {
+  await ensureDbClient();
   if (useTurso) {
     const res = await tursoClient.execute({ sql, args: params });
     return res.rows[0] || undefined;
@@ -45,6 +53,7 @@ export async function queryGet(sql, params = []) {
 }
 
 export async function execute(sql, params = []) {
+  await ensureDbClient();
   if (useTurso) {
     const res = await tursoClient.execute({ sql, args: params });
     return { changes: Number(res.rowsAffected || 0) };
@@ -54,6 +63,7 @@ export async function execute(sql, params = []) {
 }
 
 export async function execSql(sql) {
+  await ensureDbClient();
   if (useTurso) {
     await tursoClient.executeMultiple(sql);
     return;
@@ -76,89 +86,43 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(keyBuf, derivedBuf);
 }
 
-async function seedUsersIfEmpty() {
+async function seedAdminFromEnvIfEmpty() {
   const row = await queryGet('SELECT COUNT(*) AS count FROM users');
   if (row && Number(row.count) > 0) return;
 
-  const now = new Date().toISOString();
-  const sql = `
-    INSERT INTO users (id, email, name, passwordHash, role, createdAt)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `;
+  const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const envPassword = process.env.ADMIN_PASSWORD;
+  const envName = process.env.ADMIN_NAME?.trim() || 'Course Admin';
 
-  await execute(sql, [
-    'user-admin',
-    'admin@coursestudio.local',
-    'Course Admin',
-    hashPassword('admin123'),
-    'admin',
-    now
-  ]);
-
-  await execute(sql, [
-    'user-learner',
-    'learner@coursestudio.local',
-    'Sample Learner',
-    hashPassword('learner123'),
-    'learner',
-    now
-  ]);
-}
-
-function ensureSeedFiles() {
-  const vttPath = path.join(uploadsDir, 'sample-captions.vtt');
-  if (!fs.existsSync(vttPath)) {
-    fs.writeFileSync(
-      vttPath,
-      `WEBVTT
-
-00:00:01.000 --> 00:00:04.500
-[Upbeat music plays]
-
-00:00:04.800 --> 00:00:08.500
-NARRATOR: Captions provide synchronized text for spoken dialogue
-and important non-speech audio.
-
-00:00:09.000 --> 00:00:13.000
-Always check timing, contrast, and speaker identification.
-`,
-      'utf8'
-    );
+  if (!envEmail || !envPassword || envPassword.length < 6) {
+    // Leave users empty so the first-time setup UI securely creates the initial admin
+    return;
   }
 
-  const checklistPath = path.join(uploadsDir, 'multimedia-accessibility-checklist.md');
-  if (!fs.existsSync(checklistPath)) {
-    fs.writeFileSync(
-      checklistPath,
-      `# Multimedia Accessibility Checklist
+  const now = new Date().toISOString();
+  await execute(
+    'INSERT INTO users (id, email, name, passwordHash, role, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
+    ['user-admin', envEmail, envName, hashPassword(envPassword), 'admin', now]
+  );
+}
 
-## Captions (Prerecorded & Live)
-- [ ] Synchronized within 1 second of spoken audio
-- [ ] Includes speaker identification when multiple speakers appear
-- [ ] Describes meaningful non-speech sounds (e.g., [door slams], [applause])
-- [ ] Minimum 4.5:1 contrast ratio against background box
-
-## Transcripts
-- [ ] Available alongside audio-only and video content
-- [ ] Includes visual descriptions for important on-screen actions
-- [ ] Easy to locate immediately below the media player
-`,
-      'utf8'
-    );
+function getSeedFileSize(filename, fallbackSize) {
+  try {
+    return fs.statSync(path.join(seedDir, filename)).size;
+  } catch {
+    return fallbackSize;
   }
 }
 
 export async function seedIfEmpty() {
-  ensureSeedFiles();
-
   const row = await queryGet('SELECT COUNT(*) AS count FROM courses');
   if (row && Number(row.count) > 0) {
     return;
   }
 
   const now = new Date().toISOString();
-  const vttSize = fs.statSync(path.join(uploadsDir, 'sample-captions.vtt')).size;
-  const checklistSize = fs.statSync(path.join(uploadsDir, 'multimedia-accessibility-checklist.md')).size;
+  const vttSize = getSeedFileSize('sample-captions.vtt', 280);
+  const checklistSize = getSeedFileSize('multimedia-accessibility-checklist.md', 430);
 
   const insertCourseSql = `
     INSERT INTO courses (id, title, subtitle, description, category, coverImage, sortOrder, createdAt, updatedAt)
@@ -267,7 +231,7 @@ export async function seedIfEmpty() {
       {
         id: 'blk-mat-3',
         type: 'file',
-        url: '/uploads/multimedia-accessibility-checklist.md',
+        url: '/seed/multimedia-accessibility-checklist.md',
         fileName: 'multimedia-accessibility-checklist.md',
         fileSize: checklistSize,
         mimeType: 'text/markdown',
@@ -408,7 +372,7 @@ export async function seedIfEmpty() {
         {
           id: 'blk-c7-2',
           type: 'file',
-          url: '/uploads/sample-captions.vtt',
+          url: '/seed/sample-captions.vtt',
           fileName: 'sample-captions.vtt',
           fileSize: vttSize,
           mimeType: 'text/vtt',
@@ -508,8 +472,10 @@ export async function seedIfEmpty() {
     ]);
   }
 
-  // Mark Table of Contents visited & completed so progress starts around ~7% (1 of 15 items) like the screenshot
-  await execute(insertProgressSql, ['user-admin', c1, 'module:mod-toc', 1, 1, now]);
+  const firstAdmin = await queryGet("SELECT id FROM users WHERE role = 'admin' ORDER BY createdAt ASC LIMIT 1");
+  if (firstAdmin) {
+    await execute(insertProgressSql, [firstAdmin.id, c1, 'module:mod-toc', 1, 1, now]);
+  }
 
   // Course 2: Modern Web Typography & Layout
   const c2 = 'course-web-typography';
@@ -596,7 +562,9 @@ export async function seedIfEmpty() {
     now
   ]);
 
-  await execute(insertProgressSql, ['user-admin', c2, 'module:mod-typo-foundations', 1, 1, now]);
+  if (firstAdmin) {
+    await execute(insertProgressSql, [firstAdmin.id, c2, 'module:mod-typo-foundations', 1, 1, now]);
+  }
 }
 
 export async function initDb() {
@@ -663,7 +631,7 @@ export async function initDb() {
     );
   `);
 
-  await seedUsersIfEmpty();
+  await seedAdminFromEnvIfEmpty();
 
   const progressCols = await queryAll('PRAGMA table_info(progress)');
   if (progressCols.length > 0 && !progressCols.some((c) => c.name === 'userId')) {
