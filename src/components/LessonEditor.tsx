@@ -30,8 +30,9 @@ import { BlockRenderer } from './BlockRenderer';
 import {
   MarkdownToolbar,
   applyMarkdownAction,
-  handleMarkdownKeyDown
+  applyMarkdownTable
 } from './MarkdownToolbar';
+import { SlashCommandTextarea } from './SlashCommandTextarea';
 
 type EditorMode = 'visual' | 'markdown' | 'split';
 
@@ -431,7 +432,7 @@ export function LessonEditor({
               <div className="editor-block-body">
                 {block.type === 'text' ? (
                   <div className="field-group">
-                    <label>Markdown Content</label>
+                    <label>Markdown Content (type <code>/</code> for commands)</label>
                     <MarkdownToolbar
                       compact
                       onAction={(action) =>
@@ -442,21 +443,25 @@ export function LessonEditor({
                           action
                         )
                       }
+                      onInsertTable={(r, c) =>
+                        applyMarkdownTable(
+                          blockTextareaRefs.current[block.id] || null,
+                          block.markdown,
+                          (next) => updateBlock(index, { markdown: next }),
+                          r,
+                          c
+                        )
+                      }
                     />
-                    <textarea
-                      ref={(el) => {
+                    <SlashCommandTextarea
+                      textareaRef={(el) => {
                         blockTextareaRefs.current[block.id] = el;
                       }}
                       className="textarea-field mono-soft"
                       rows={5}
                       value={block.markdown}
-                      onChange={(e) => updateBlock(index, { markdown: e.target.value })}
-                      onKeyDown={(e) =>
-                        handleMarkdownKeyDown(e, block.markdown, (next) =>
-                          updateBlock(index, { markdown: next })
-                        )
-                      }
-                      placeholder="Use the toolbar above or write Markdown..."
+                      onChange={(next) => updateBlock(index, { markdown: next })}
+                      placeholder="Type / for commands, or use the toolbar above..."
                     />
                   </div>
                 ) : null}
@@ -491,7 +496,7 @@ export function LessonEditor({
                       </div>
                     </div>
                     <div className="field-group">
-                      <label>Callout Body (Markdown supported)</label>
+                      <label>Callout Body (type <code>/</code> for commands)</label>
                       <MarkdownToolbar
                         compact
                         onAction={(action) =>
@@ -502,20 +507,25 @@ export function LessonEditor({
                             action
                           )
                         }
+                        onInsertTable={(r, c) =>
+                          applyMarkdownTable(
+                            blockTextareaRefs.current[block.id] || null,
+                            block.markdown,
+                            (next) => updateBlock(index, { markdown: next }),
+                            r,
+                            c
+                          )
+                        }
                       />
-                      <textarea
-                        ref={(el) => {
+                      <SlashCommandTextarea
+                        textareaRef={(el) => {
                           blockTextareaRefs.current[block.id] = el;
                         }}
                         className="textarea-field mono-soft"
                         rows={5}
                         value={block.markdown}
-                        onChange={(e) => updateBlock(index, { markdown: e.target.value })}
-                        onKeyDown={(e) =>
-                          handleMarkdownKeyDown(e, block.markdown, (next) =>
-                            updateBlock(index, { markdown: next })
-                          )
-                        }
+                        onChange={(next) => updateBlock(index, { markdown: next })}
+                        placeholder="Type / for commands..."
                       />
                     </div>
                   </>
@@ -864,6 +874,18 @@ export function LessonEditor({
                   action
                 )
               }
+              onInsertTable={(r, c) =>
+                applyMarkdownTable(
+                  mdRef.current,
+                  markdownText,
+                  (next) => {
+                    setMarkdownText(next);
+                    setDirty(true);
+                  },
+                  r,
+                  c
+                )
+              }
               onInsertSnippet={insertMarkdownSnippet}
               onUploadImage={(file) => {
                 void handleUpload(file, 'md-img', (res) =>
@@ -885,22 +907,38 @@ export function LessonEditor({
                 );
               }}
             />
-            <textarea
-              ref={mdRef}
+            <SlashCommandTextarea
+              textareaRef={(el) => {
+                mdRef.current = el;
+              }}
               className="markdown-textarea"
               value={markdownText}
-              onChange={(e) => {
-                setMarkdownText(e.target.value);
+              onChange={(next) => {
+                setMarkdownText(next);
                 setDirty(true);
               }}
-              onKeyDown={(e) =>
-                handleMarkdownKeyDown(e, markdownText, (next) => {
-                  setMarkdownText(next);
-                  setDirty(true);
-                })
-              }
+              allowRichBlocks
+              onUploadImage={(file) => {
+                void handleUpload(file, 'md-img', (res) =>
+                  insertMarkdownSnippet(`![](${res.url})`)
+                );
+              }}
+              onUploadVideo={(file) => {
+                void handleUpload(file, 'md-vid', (res) =>
+                  insertMarkdownSnippet(
+                    `:::video{src="${res.url}" title="${file.name.replace(/\.[^.]+$/, '')}"}\n:::`
+                  )
+                );
+              }}
+              onUploadFile={(file) => {
+                void handleUpload(file, 'md-file', (res) =>
+                  insertMarkdownSnippet(
+                    `:::file{src="${res.url}" name="${res.fileName}" size="${res.fileSize}" mime="${res.mimeType}"}\nDownloadable resource.\n:::`
+                  )
+                );
+              }}
               spellCheck={false}
-              placeholder="Use the one-click toolbar above or write Markdown, :::callout{...}, :::image{...}, :::video{...}, or :::file{...}"
+              placeholder="Type / for commands (headings, table, callout, image, video, file) or use the toolbar above..."
             />
           </div>
 

@@ -1,11 +1,12 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Bold,
   CheckSquare,
+  ChevronDown,
   Code,
   FileCode2,
   FileDown,
-  Heading2,
-  Heading3,
+  Heading,
   Image as ImageIcon,
   Info,
   Italic,
@@ -24,15 +25,57 @@ export type MarkdownAction =
   | 'italic'
   | 'code'
   | 'link'
+  | 'h1'
   | 'h2'
   | 'h3'
+  | 'h4'
+  | 'h5'
+  | 'h6'
+  | 'clear-heading'
   | 'ul'
   | 'ol'
   | 'checklist'
   | 'quote'
   | 'codeblock'
-  | 'table'
   | 'hr';
+
+export function buildMarkdownTable(rows: number, cols: number): string {
+  const safeCols = Math.max(1, Math.min(12, Math.round(cols)));
+  const safeBodyRows = Math.max(1, Math.min(20, Math.round(rows) - 1));
+  const headers = Array.from({ length: safeCols }, (_, i) => `Column ${i + 1}`);
+  const aligns = Array.from({ length: safeCols }, () => ':---');
+  const rowCells = Array.from({ length: safeCols }, (_, i) => `Item ${i + 1}`);
+
+  const headerLine = `| ${headers.join(' | ')} |`;
+  const alignLine = `| ${aligns.join(' | ')} |`;
+  const bodyLines = Array.from({ length: safeBodyRows }, () => `| ${rowCells.join(' | ')} |`);
+  return [headerLine, alignLine, ...bodyLines].join('\n');
+}
+
+export function applyMarkdownTable(
+  el: HTMLTextAreaElement | null,
+  value: string,
+  onChange: (next: string) => void,
+  rows: number,
+  cols: number
+) {
+  const snippet = buildMarkdownTable(rows, cols);
+  if (!el) {
+    onChange(`${value.trimEnd()}\n\n${snippet}`.trim());
+    return;
+  }
+  const start = el.selectionStart ?? value.length;
+  const end = el.selectionEnd ?? value.length;
+  const needsLeadingBreak = start > 0 && value[start - 1] !== '\n' ? '\n\n' : '';
+  const needsTrailingBreak = end < value.length && value[end] !== '\n' ? '\n\n' : '';
+  const next = `${value.slice(0, start)}${needsLeadingBreak}${snippet}${needsTrailingBreak}${value.slice(end)}`;
+  const pos = start + needsLeadingBreak.length + snippet.length;
+  onChange(next);
+  requestAnimationFrame(() => {
+    el.focus();
+    el.setSelectionRange(pos, pos);
+  });
+}
 
 export function applyMarkdownAction(
   el: HTMLTextAreaElement | null,
@@ -53,7 +96,6 @@ export function applyMarkdownAction(
     });
   };
 
-  // Inline wrappers
   if (action === 'bold' || action === 'italic' || action === 'code') {
     const marker = action === 'bold' ? '**' : action === 'italic' ? '*' : '`';
     const placeholder =
@@ -79,10 +121,10 @@ export function applyMarkdownAction(
     return;
   }
 
-  // Line-prefix actions
+  const headingMatch = action.match(/^h([1-6])$/);
   if (
-    action === 'h2' ||
-    action === 'h3' ||
+    headingMatch ||
+    action === 'clear-heading' ||
     action === 'ul' ||
     action === 'ol' ||
     action === 'checklist' ||
@@ -95,12 +137,17 @@ export function applyMarkdownAction(
     const lines = blockText.split('\n');
 
     const updatedLines = lines.map((line, idx) => {
-      if (action === 'h2') return line.startsWith('## ') ? line.slice(3) : `## ${line.replace(/^#{1,6}\s+/, '')}`;
-      if (action === 'h3') return line.startsWith('### ') ? line.slice(4) : `### ${line.replace(/^#{1,6}\s+/, '')}`;
+      if (headingMatch) {
+        const level = Number(headingMatch[1]);
+        const prefix = `${'#'.repeat(level)} `;
+        return line.startsWith(prefix) ? line.slice(prefix.length) : `${prefix}${line.replace(/^#{1,6}\s+/, '')}`;
+      }
+      if (action === 'clear-heading') {
+        return line.replace(/^#{1,6}\s+/, '');
+      }
       if (action === 'ul') return line.startsWith('- ') ? line.slice(2) : `- ${line}`;
       if (action === 'checklist') return line.startsWith('- [ ] ') ? line.slice(6) : `- [ ] ${line}`;
       if (action === 'quote') return line.startsWith('> ') ? line.slice(2) : `> ${line}`;
-      // ordered list
       return /^\d+\.\s+/.test(line) ? line.replace(/^\d+\.\s+/, '') : `${idx + 1}. ${line}`;
     });
 
@@ -110,7 +157,6 @@ export function applyMarkdownAction(
     return;
   }
 
-  // Block templates
   const needsLeadingBreak = start > 0 && value[start - 1] !== '\n' ? '\n\n' : '';
   const needsTrailingBreak = end < value.length && value[end] !== '\n' ? '\n\n' : '';
 
@@ -120,15 +166,6 @@ export function applyMarkdownAction(
     const next = `${value.slice(0, start)}${needsLeadingBreak}${snippet}${needsTrailingBreak}${value.slice(end)}`;
     const innerStart = start + needsLeadingBreak.length + '```text\n'.length;
     setResult(next, innerStart, innerStart + inner.length);
-    return;
-  }
-
-  if (action === 'table') {
-    const snippet =
-      '| Column 1 | Column 2 | Column 3 |\n| :--- | :---: | :---: |\n| Item A | Required | Optional |\n| Item B | Optional | Required |';
-    const next = `${value.slice(0, start)}${needsLeadingBreak}${snippet}${needsTrailingBreak}${value.slice(end)}`;
-    const pos = start + needsLeadingBreak.length + snippet.length;
-    setResult(next, pos, pos);
     return;
   }
 
@@ -171,7 +208,6 @@ export function handleMarkdownKeyDown(
     }
   }
 
-  // Auto-continue bullet, checklist, or numbered lists on Enter
   if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
     const start = el.selectionStart ?? value.length;
     const end = el.selectionEnd ?? value.length;
@@ -187,7 +223,6 @@ export function handleMarkdownKeyDown(
     if (checklistMatch) {
       e.preventDefault();
       if (!checklistMatch[2].trim()) {
-        // Exit empty checklist item
         const next = `${value.slice(0, lineStart)}${value.slice(start)}`;
         onChange(next);
         requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart));
@@ -235,22 +270,122 @@ export function handleMarkdownKeyDown(
 interface MarkdownToolbarProps {
   compact?: boolean;
   onAction: (action: MarkdownAction) => void;
+  onInsertTable: (rows: number, cols: number) => void;
   onInsertSnippet?: (snippet: string) => void;
   onUploadImage?: (file: File) => void;
   onUploadVideo?: (file: File) => void;
   onUploadFile?: (file: File) => void;
 }
 
+const HEADING_OPTIONS: { action: MarkdownAction; label: string; tag: string }[] = [
+  { action: 'h1', label: 'Heading 1', tag: 'H1' },
+  { action: 'h2', label: 'Heading 2', tag: 'H2' },
+  { action: 'h3', label: 'Heading 3', tag: 'H3' },
+  { action: 'h4', label: 'Heading 4', tag: 'H4' },
+  { action: 'h5', label: 'Heading 5', tag: 'H5' },
+  { action: 'h6', label: 'Heading 6', tag: 'H6' }
+];
+
 export function MarkdownToolbar({
   compact = false,
   onAction,
+  onInsertTable,
   onInsertSnippet,
   onUploadImage,
   onUploadVideo,
   onUploadFile
 }: MarkdownToolbarProps) {
+  const [headingOpen, setHeadingOpen] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false);
+  const [hoverRows, setHoverRows] = useState(3);
+  const [hoverCols, setHoverCols] = useState(3);
+  const [customRows, setCustomRows] = useState(3);
+  const [customCols, setCustomCols] = useState(3);
+
+  const headingRef = useRef<HTMLDivElement | null>(null);
+  const tableRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!headingOpen && !tableOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (headingRef.current && !headingRef.current.contains(e.target as Node)) {
+        setHeadingOpen(false);
+      }
+      if (tableRef.current && !tableRef.current.contains(e.target as Node)) {
+        setTableOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setHeadingOpen(false);
+        setTableOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [headingOpen, tableOpen]);
+
   return (
-    <div className={`md-toolbar ${compact ? 'compact' : ''}`} role="toolbar" aria-label="Markdown formatting">
+    <div
+      className={`md-toolbar ${compact ? 'compact' : ''}`}
+      role="toolbar"
+      aria-label="Markdown formatting"
+    >
+      {/* Heading Dropdown (H1–H6) */}
+      <div className="md-popover-wrap" ref={headingRef}>
+        <button
+          type="button"
+          className="md-tool-btn md-tool-btn-wide"
+          title="Headings (H1–H6)"
+          aria-haspopup="menu"
+          aria-expanded={headingOpen}
+          onClick={() => {
+            setTableOpen(false);
+            setHeadingOpen((v) => !v);
+          }}
+        >
+          <Heading size={14} />
+          <ChevronDown size={11} />
+        </button>
+
+        {headingOpen ? (
+          <div className="md-dropdown-menu" role="menu" aria-label="Heading level">
+            {HEADING_OPTIONS.map((opt) => (
+              <button
+                key={opt.action}
+                type="button"
+                role="menuitem"
+                className="md-dropdown-item"
+                onClick={() => {
+                  setHeadingOpen(false);
+                  onAction(opt.action);
+                }}
+              >
+                <span className="md-heading-tag">{opt.tag}</span>
+                <span className={`md-heading-preview md-${opt.action}`}>{opt.label}</span>
+              </button>
+            ))}
+            <div className="user-dropdown-divider" />
+            <button
+              type="button"
+              role="menuitem"
+              className="md-dropdown-item"
+              onClick={() => {
+                setHeadingOpen(false);
+                onAction('clear-heading');
+              }}
+            >
+              <span className="md-heading-tag">P</span>
+              <span>Normal Text</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
+
       <div className="md-toolbar-group">
         <button
           type="button"
@@ -289,24 +424,6 @@ export function MarkdownToolbar({
       <span className="md-toolbar-sep" aria-hidden="true" />
 
       <div className="md-toolbar-group">
-        {!compact ? (
-          <button
-            type="button"
-            className="md-tool-btn"
-            title="Heading 2"
-            onClick={() => onAction('h2')}
-          >
-            <Heading2 size={14} />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="md-tool-btn"
-          title="Heading 3"
-          onClick={() => onAction('h3')}
-        >
-          <Heading3 size={14} />
-        </button>
         <button
           type="button"
           className="md-tool-btn"
@@ -344,14 +461,101 @@ export function MarkdownToolbar({
       <span className="md-toolbar-sep" aria-hidden="true" />
 
       <div className="md-toolbar-group">
-        <button
-          type="button"
-          className="md-tool-btn"
-          title="Insert Table"
-          onClick={() => onAction('table')}
-        >
-          <Table2 size={14} />
-        </button>
+        {/* Interactive Table Size Picker */}
+        <div className="md-popover-wrap" ref={tableRef}>
+          <button
+            type="button"
+            className="md-tool-btn md-tool-btn-wide"
+            title="Insert Table (choose rows & columns)"
+            aria-haspopup="dialog"
+            aria-expanded={tableOpen}
+            onClick={() => {
+              setHeadingOpen(false);
+              setTableOpen((v) => !v);
+            }}
+          >
+            <Table2 size={14} />
+            <ChevronDown size={11} />
+          </button>
+
+          {tableOpen ? (
+            <div className="md-table-popover" role="dialog" aria-label="Choose table size">
+              <div className="md-table-popover-title">
+                {hoverRows} {hoverRows === 1 ? 'row' : 'rows'} × {hoverCols}{' '}
+                {hoverCols === 1 ? 'col' : 'cols'}
+              </div>
+              <div
+                className="md-table-grid"
+                onMouseLeave={() => {
+                  setHoverRows(customRows);
+                  setHoverCols(customCols);
+                }}
+              >
+                {Array.from({ length: 6 }, (_, rIdx) => {
+                  const r = rIdx + 1;
+                  return (
+                    <div key={r} className="md-table-grid-row">
+                      {Array.from({ length: 6 }, (_, cIdx) => {
+                        const c = cIdx + 1;
+                        const active = r <= hoverRows && c <= hoverCols;
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            className={`md-table-cell ${active ? 'active' : ''}`}
+                            aria-label={`Insert ${r} by ${c} table`}
+                            onMouseEnter={() => {
+                              setHoverRows(r);
+                              setHoverCols(c);
+                            }}
+                            onClick={() => {
+                              setTableOpen(false);
+                              onInsertTable(Math.max(2, r), c);
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="md-table-custom-row">
+                <label>
+                  Rows
+                  <input
+                    type="number"
+                    min={2}
+                    max={20}
+                    value={customRows}
+                    onChange={(e) => setCustomRows(Math.max(2, Number(e.target.value) || 2))}
+                  />
+                </label>
+                <label>
+                  Cols
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={customCols}
+                    onChange={(e) => setCustomCols(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-xs"
+                  onClick={() => {
+                    setTableOpen(false);
+                    onInsertTable(customRows, customCols);
+                  }}
+                >
+                  Insert
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
         <button
           type="button"
           className="md-tool-btn"
