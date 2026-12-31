@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BookOpen, KeyRound, Loader2, Shield, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../api';
 import type { CourseSummary, User, UserRole } from '../types';
+import { ActionDialog } from './ActionDialog';
 
 interface UsersModalProps {
   open: boolean;
@@ -36,6 +37,7 @@ export function UsersModal({
   const [coursesUserId, setCoursesUserId] = useState<string | null>(null);
   const [editingCourseIds, setEditingCourseIds] = useState<string[]>([]);
   const [savingCourses, setSavingCourses] = useState(false);
+  const [deleteUserTarget, setDeleteUserTarget] = useState<User | null>(null);
 
   const loadUsers = async () => {
     setLoading(true);
@@ -154,17 +156,16 @@ export function UsersModal({
     }
   };
 
-  const handleDelete = async (target: User) => {
-    if (!window.confirm(`Remove user "${target.name}" (${target.email})?`)) return;
+  const handleDelete = (target: User) => {
+    setDeleteUserTarget(target);
+  };
+
+  const confirmDeleteUser = async (target: User) => {
     setError(null);
     setStatusMessage(null);
-    try {
-      await api.deleteUser(target.id);
-      setUsers((prev) => prev.filter((u) => u.id !== target.id));
-      await onAccessUpdated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete user');
-    }
+    await api.deleteUser(target.id);
+    setUsers((prev) => prev.filter((u) => u.id !== target.id));
+    await onAccessUpdated();
   };
 
   return (
@@ -434,6 +435,25 @@ export function UsersModal({
           </div>
         </div>
       </div>
+
+      <ActionDialog
+        open={Boolean(deleteUserTarget)}
+        mode="confirm"
+        danger
+        title="Remove User"
+        description={
+          deleteUserTarget
+            ? `Remove "${deleteUserTarget.name}" (${deleteUserTarget.email})? They will immediately lose access to Course Studio.`
+            : undefined
+        }
+        confirmLabel="Remove User"
+        onClose={() => setDeleteUserTarget(null)}
+        onConfirm={async () => {
+          if (deleteUserTarget) {
+            await confirmDeleteUser(deleteUserTarget);
+          }
+        }}
+      />
     </div>
   );
 }

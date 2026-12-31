@@ -2518,3 +2518,38 @@ a {
 .markdown-pane {
   overflow: visible;
 }
+
+/* ActionDialog & Danger Button Styles */
+.btn-danger {
+  background: var(--danger);
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #991b1b;
+}
+
+.action-dialog-card {
+  max-width: 440px;
+}
+
+.dialog-icon-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dialog-icon-badge.primary {
+  background: var(--accent-blue-soft);
+  color: var(--accent-blue);
+}
+
+.dialog-icon-badge.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}

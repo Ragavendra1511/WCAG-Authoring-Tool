@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { promptPwaInstall, usePwaState } from '../pwa';
 import type { CourseSummary, User } from '../types';
+import { ActionDialog } from './ActionDialog';
 import { CourseAccessModal } from './CourseAccessModal';
 import { CourseModal } from './CourseModal';
 
@@ -68,6 +69,7 @@ export function HomePage({
   const [menuOpen, setMenuOpen] = useState(false);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [accessCourse, setAccessCourse] = useState<CourseSummary | null>(null);
+  const [deleteCourseTarget, setDeleteCourseTarget] = useState<CourseSummary | null>(null);
   const [modalState, setModalState] = useState<
     | { open: false }
     | { open: true; mode: 'create' }
@@ -405,15 +407,7 @@ export function HomePage({
                           className="icon-btn danger"
                           title="Delete course"
                           aria-label={`Delete ${course.title}`}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                `Delete "${course.title}" and all of its modules and lessons?`
-                              )
-                            ) {
-                              void onDeleteCourse(course.id);
-                            }
-                          }}
+                          onClick={() => setDeleteCourseTarget(course)}
                         >
                           <Trash2 size={15} />
                         </button>
@@ -455,6 +449,25 @@ export function HomePage({
         course={accessCourse}
         onClose={() => setAccessCourse(null)}
         onSaved={onRefreshCourses}
+      />
+
+      <ActionDialog
+        open={Boolean(deleteCourseTarget)}
+        mode="confirm"
+        danger
+        title="Delete Course"
+        description={
+          deleteCourseTarget
+            ? `Delete "${deleteCourseTarget.title}" and all of its modules and lessons? This action cannot be undone.`
+            : undefined
+        }
+        confirmLabel="Delete Course"
+        onClose={() => setDeleteCourseTarget(null)}
+        onConfirm={async () => {
+          if (deleteCourseTarget) {
+            await onDeleteCourse(deleteCourseTarget.id);
+          }
+        }}
       />
 
       {installHelpOpen ? (

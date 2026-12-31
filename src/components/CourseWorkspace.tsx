@@ -24,6 +24,7 @@ import { api } from '../api';
 import type { ActiveNode, CourseDetail, LessonBlock, ModuleItem, User } from '../types';
 import { blocksToMarkdown } from '../utils/markdownBlocks';
 import { BlockRenderer } from './BlockRenderer';
+import { ActionDialog } from './ActionDialog';
 import { CourseModal } from './CourseModal';
 import { LessonEditor } from './LessonEditor';
 
@@ -176,22 +177,21 @@ export function CourseWorkspace({
     onCourseUpdated(updated);
   };
 
-  const handleAddModule = async () => {
-    const name = window.prompt('New module title:', 'New Module');
-    if (!name || !name.trim()) return;
-    const res = await api.createModule(course.id, name.trim());
-    onCourseUpdated(res.course);
-    setExpandedModules((prev) => ({ ...prev, [res.createdModuleId]: true }));
-    setActiveNode({ kind: 'module', moduleId: res.createdModuleId });
+  type WorkspaceDialogState =
+    | null
+    | { kind: 'add-module' }
+    | { kind: 'add-lesson'; moduleId: string; moduleTitle: string }
+    | { kind: 'delete-module'; moduleId: string; title: string }
+    | { kind: 'delete-lesson'; lessonId: string; title: string };
+
+  const [dialogState, setDialogState] = useState<WorkspaceDialogState>(null);
+
+  const handleAddModule = () => {
+    setDialogState({ kind: 'add-module' });
   };
 
-  const handleAddLesson = async (moduleId: string) => {
-    const name = window.prompt('New lesson title:', 'New Lesson');
-    if (!name || !name.trim()) return;
-    const res = await api.createLesson(moduleId, name.trim());
-    onCourseUpdated(res.course);
-    setExpandedModules((prev) => ({ ...prev, [moduleId]: true }));
-    setActiveNode({ kind: 'lesson', moduleId, lessonId: res.createdLessonId });
+  const handleAddLesson = (moduleId: string, moduleTitle: string) => {
+    setDialogState({ kind: 'add-lesson', moduleId, moduleTitle });
   };
 
   const handleReorderModules = async (index: number, dir: -1 | 1) => {
@@ -483,11 +483,13 @@ export function CourseWorkspace({
                           type="button"
                           className="tree-mini-btn danger"
                           title="Delete module"
-                          onClick={() => {
-                            if (window.confirm(`Delete module "${mod.title}" and its lessons?`)) {
-                              void api.deleteModule(mod.id).then(onCourseUpdated);
-                            }
-                          }}
+                          onClick={() =>
+                            setDialogState({
+                              kind: 'delete-module',
+                              moduleId: mod.id,
+                              title: mod.title
+                            })
+                          }
                         >
                           <Trash2 size={12} />
                         </button>
@@ -583,11 +585,13 @@ export function CourseWorkspace({
                                   type="button"
                                   className="tree-mini-btn danger"
                                   title="Delete lesson"
-                                  onClick={() => {
-                                    if (window.confirm(`Delete lesson "${les.title}"?`)) {
-                                      void api.deleteLesson(les.id).then(onCourseUpdated);
-                                    }
-                                  }}
+                                  onClick={() =>
+                                    setDialogState({
+                                      kind: 'delete-lesson',
+                                      lessonId: les.id,
+                                      title: les.title
+                                    })
+                                  }
                                 >
                                   <Trash2 size={12} />
                                 </button>
@@ -601,7 +605,7 @@ export function CourseWorkspace({
                         <button
                           type="button"
                           className="tree-add-sub-btn"
-                          onClick={() => void handleAddLesson(mod.id)}
+                          onClick={() => handleAddLesson(mod.id, mod.title)}
                         >
                           <Plus size={13} />
                           <span>Add Lesson</span>
@@ -615,7 +619,7 @@ export function CourseWorkspace({
                       <button
                         type="button"
                         className="tree-add-sub-btn"
-                        onClick={() => void handleAddLesson(mod.id)}
+                        onClick={() => handleAddLesson(mod.id, mod.title)}
                       >
                         <Plus size={13} />
                         <span>Add Lesson</span>
@@ -632,7 +636,7 @@ export function CourseWorkspace({
                   type="button"
                   id="btn-add-module"
                   className="btn btn-secondary btn-sm full-width"
-                  onClick={() => void handleAddModule()}
+                  onClick={handleAddModule}
                 >
                   <Plus size={14} />
                   <span>Add Module</span>
@@ -650,7 +654,7 @@ export function CourseWorkspace({
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => void handleAddModule()}
+                onClick={handleAddModule}
               >
                 <Plus size={16} />
                 <span>Add First Module</span>
@@ -772,6 +776,75 @@ export function CourseWorkspace({
         onSubmit={async (values) => {
           const updated = await api.updateCourse(course.id, values);
           onCourseUpdated(updated);
+        }}
+      />
+
+      <ActionDialog
+        open={Boolean(dialogState)}
+        mode={
+          dialogState?.kind === 'add-module' || dialogState?.kind === 'add-lesson'
+            ? 'prompt'
+            : 'confirm'
+        }
+        danger={dialogState?.kind === 'delete-module' || dialogState?.kind === 'delete-lesson'}
+        title={
+          dialogState?.kind === 'add-module'
+            ? 'Add New Module'
+            : dialogState?.kind === 'add-lesson'
+              ? 'Add New Lesson'
+              : dialogState?.kind === 'delete-module'
+                ? 'Delete Module'
+                : 'Delete Lesson'
+        }
+        description={
+          dialogState?.kind === 'add-lesson'
+            ? `Inside module "${dialogState.moduleTitle}"`
+            : dialogState?.kind === 'delete-module'
+              ? `Delete module "${dialogState.title}" and all of its nested lessons?`
+              : dialogState?.kind === 'delete-lesson'
+                ? `Delete lesson "${dialogState.title}"?`
+                : undefined
+        }
+        inputLabel={dialogState?.kind === 'add-module' ? 'Module Title' : 'Lesson Title'}
+        placeholder={
+          dialogState?.kind === 'add-module'
+            ? 'e.g., Captions & Transcripts'
+            : 'e.g., Live Event Captioning'
+        }
+        defaultValue={dialogState?.kind === 'add-module' ? 'New Module' : 'New Lesson'}
+        confirmLabel={
+          dialogState?.kind === 'add-module'
+            ? 'Create Module'
+            : dialogState?.kind === 'add-lesson'
+              ? 'Create Lesson'
+              : dialogState?.kind === 'delete-module'
+                ? 'Delete Module'
+                : 'Delete Lesson'
+        }
+        onClose={() => setDialogState(null)}
+        onConfirm={async (value) => {
+          if (!dialogState) return;
+          if (dialogState.kind === 'add-module' && value) {
+            const res = await api.createModule(course.id, value);
+            onCourseUpdated(res.course);
+            setExpandedModules((prev) => ({ ...prev, [res.createdModuleId]: true }));
+            setActiveNode({ kind: 'module', moduleId: res.createdModuleId });
+          } else if (dialogState.kind === 'add-lesson' && value) {
+            const res = await api.createLesson(dialogState.moduleId, value);
+            onCourseUpdated(res.course);
+            setExpandedModules((prev) => ({ ...prev, [dialogState.moduleId]: true }));
+            setActiveNode({
+              kind: 'lesson',
+              moduleId: dialogState.moduleId,
+              lessonId: res.createdLessonId
+            });
+          } else if (dialogState.kind === 'delete-module') {
+            const updated = await api.deleteModule(dialogState.moduleId);
+            onCourseUpdated(updated);
+          } else if (dialogState.kind === 'delete-lesson') {
+            const updated = await api.deleteLesson(dialogState.lessonId);
+            onCourseUpdated(updated);
+          }
         }}
       />
     </div>
