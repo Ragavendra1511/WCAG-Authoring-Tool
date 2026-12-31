@@ -90,6 +90,7 @@ export function App() {
       setStartEditing(edit && user?.role === 'admin');
       setActiveCourse(detail);
       window.location.hash = `course/${encodeURIComponent(courseId)}`;
+      window.scrollTo(0, 0);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to open course');
     }
@@ -99,6 +100,7 @@ export function App() {
     window.location.hash = '';
     setActiveCourse(null);
     setStartEditing(false);
+    window.scrollTo(0, 0);
     void loadCourses();
   };
 

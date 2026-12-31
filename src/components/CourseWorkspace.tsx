@@ -155,6 +155,7 @@ export function CourseWorkspace({
     }
     setDetailsOpen(false);
     setMobileNavOpen(false);
+    window.scrollTo(0, 0);
   };
 
   const toggleExpand = (moduleId: string) => {
