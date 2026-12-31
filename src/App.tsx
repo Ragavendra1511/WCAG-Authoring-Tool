@@ -188,6 +188,7 @@ export function App() {
         onOpenUsers={() => setUsersModalOpen(true)}
         onOpenChangePassword={() => setChangePasswordOpen(true)}
         onLogout={() => void handleLogout()}
+        onRefreshCourses={loadCourses}
         onCreateCourse={handleCreateCourse}
         onUpdateCourse={handleUpdateCourse}
         onDeleteCourse={handleDeleteCourse}
@@ -201,7 +202,9 @@ export function App() {
         <UsersModal
           open={usersModalOpen}
           currentUserId={user.id}
+          courses={courses}
           onClose={() => setUsersModalOpen(false)}
+          onAccessUpdated={loadCourses}
         />
       ) : null}
     </>

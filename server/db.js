@@ -629,6 +629,13 @@ export async function initDb() {
       updatedAt TEXT NOT NULL,
       PRIMARY KEY (userId, courseId, itemKey)
     );
+
+    CREATE TABLE IF NOT EXISTS course_access (
+      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      assignedAt TEXT NOT NULL,
+      PRIMARY KEY (userId, courseId)
+    );
   `);
 
   await seedAdminFromEnvIfEmpty();

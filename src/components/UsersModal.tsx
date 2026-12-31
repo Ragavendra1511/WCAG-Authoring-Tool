@@ -1,15 +1,23 @@
 import { useEffect, useState } from 'react';
-import { KeyRound, Loader2, Shield, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { BookOpen, KeyRound, Loader2, Shield, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../api';
-import type { User, UserRole } from '../types';
+import type { CourseSummary, User, UserRole } from '../types';
 
 interface UsersModalProps {
   open: boolean;
   currentUserId: string;
+  courses: CourseSummary[];
   onClose: () => void;
+  onAccessUpdated: () => Promise<void>;
 }
 
-export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
+export function UsersModal({
+  open,
+  currentUserId,
+  courses,
+  onClose,
+  onAccessUpdated
+}: UsersModalProps) {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -19,10 +27,15 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<UserRole>('learner');
+  const [newUserCourseIds, setNewUserCourseIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
 
   const [resetUserId, setResetUserId] = useState<string | null>(null);
   const [resetPasswordVal, setResetPasswordVal] = useState('');
+
+  const [coursesUserId, setCoursesUserId] = useState<string | null>(null);
+  const [editingCourseIds, setEditingCourseIds] = useState<string[]>([]);
+  const [savingCourses, setSavingCourses] = useState(false);
 
   const loadUsers = async () => {
     setLoading(true);
@@ -42,11 +55,25 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
       setStatusMessage(null);
       setResetUserId(null);
       setResetPasswordVal('');
+      setCoursesUserId(null);
+      setNewUserCourseIds([]);
       void loadUsers();
     }
   }, [open]);
 
   if (!open) return null;
+
+  const toggleNewCourse = (courseId: string) => {
+    setNewUserCourseIds((prev) =>
+      prev.includes(courseId) ? prev.filter((id) => id !== courseId) : [...prev, courseId]
+    );
+  };
+
+  const toggleEditCourse = (courseId: string) => {
+    setEditingCourseIds((prev) =>
+      prev.includes(courseId) ? prev.filter((id) => id !== courseId) : [...prev, courseId]
+    );
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,14 +89,17 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
         name: name.trim(),
         email: email.trim(),
         password,
-        role
+        role,
+        courseIds: role === 'learner' ? newUserCourseIds : []
       });
       setUsers((prev) => [...prev, created]);
       setName('');
       setEmail('');
       setPassword('');
       setRole('learner');
+      setNewUserCourseIds([]);
       setStatusMessage(`Added ${created.name} (${created.role}).`);
+      await onAccessUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create user');
     } finally {
@@ -84,6 +114,7 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
     try {
       const updated = await api.updateUser(target.id, { role: nextRole });
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      await onAccessUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update role');
     }
@@ -106,6 +137,23 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
     }
   };
 
+  const handleSaveUserCourses = async (target: User) => {
+    setSavingCourses(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const updated = await api.setUserCourses(target.id, editingCourseIds);
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      setCoursesUserId(null);
+      setStatusMessage(`Updated course access for ${target.name}.`);
+      await onAccessUpdated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update course access');
+    } finally {
+      setSavingCourses(false);
+    }
+  };
+
   const handleDelete = async (target: User) => {
     if (!window.confirm(`Remove user "${target.name}" (${target.email})?`)) return;
     setError(null);
@@ -113,6 +161,7 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
     try {
       await api.deleteUser(target.id);
       setUsers((prev) => prev.filter((u) => u.id !== target.id));
+      await onAccessUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete user');
     }
@@ -124,14 +173,14 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
         <div className="modal-header">
           <div className="modal-title-with-icon">
             <Users size={18} />
-            <h2 id="users-modal-title">Manage Users</h2>
+            <h2 id="users-modal-title">Manage Users & Course Access</h2>
           </div>
           <button type="button" className="icon-btn" aria-label="Close modal" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
 
-        <div className="modal-form">
+        <div className="modal-form modal-form-scroll">
           {error ? (
             <div className="editor-error" role="alert">
               {error}
@@ -192,6 +241,31 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
                 </select>
               </div>
             </div>
+
+            {role === 'learner' && courses.length > 0 ? (
+              <div className="field-group">
+                <label>Assign Courses (Optional)</label>
+                <div className="course-pill-checks">
+                  {courses.map((c) => {
+                    const checked = newUserCourseIds.includes(c.id);
+                    return (
+                      <label
+                        key={c.id}
+                        className={`course-pill-check ${checked ? 'checked' : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleNewCourse(c.id)}
+                        />
+                        <span>{c.title}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <div className="add-user-submit-row">
               <button type="submit" className="btn btn-primary btn-sm" disabled={creating}>
                 {creating ? <Loader2 size={14} className="spin" /> : <UserPlus size={14} />}
@@ -209,6 +283,9 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
                 {users.map((u) => {
                   const isSelf = u.id === currentUserId;
                   const isResetting = resetUserId === u.id;
+                  const isEditingCourses = coursesUserId === u.id;
+                  const assignedCount = u.assignedCourseIds?.length || 0;
+
                   return (
                     <div key={u.id} className="user-row-wrap">
                       <div className="user-row">
@@ -220,6 +297,27 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
                           <span className="user-row-email">{u.email}</span>
                         </div>
                         <div className="user-row-actions">
+                          {u.role === 'learner' ? (
+                            <button
+                              type="button"
+                              className={`btn btn-xs ${isEditingCourses ? 'btn-primary' : 'btn-secondary'}`}
+                              title="Assign courses for this learner"
+                              onClick={() => {
+                                setResetUserId(null);
+                                if (isEditingCourses) {
+                                  setCoursesUserId(null);
+                                } else {
+                                  setCoursesUserId(u.id);
+                                  setEditingCourseIds(u.assignedCourseIds || []);
+                                }
+                              }}
+                            >
+                              <BookOpen size={12} />
+                              <span>
+                                {assignedCount} {assignedCount === 1 ? 'Course' : 'Courses'}
+                              </span>
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             className={`role-badge ${u.role === 'admin' ? 'admin' : 'learner'}`}
@@ -235,6 +333,7 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
                             className="icon-btn"
                             title={`Change password for ${u.name}`}
                             onClick={() => {
+                              setCoursesUserId(null);
                               setResetUserId(isResetting ? null : u.id);
                               setResetPasswordVal('');
                               setError(null);
@@ -253,6 +352,51 @@ export function UsersModal({ open, currentUserId, onClose }: UsersModalProps) {
                           </button>
                         </div>
                       </div>
+
+                      {isEditingCourses ? (
+                        <div className="user-courses-assign-box">
+                          <div className="course-pill-checks">
+                            {courses.length === 0 ? (
+                              <span className="muted-text">No courses created yet.</span>
+                            ) : (
+                              courses.map((c) => {
+                                const checked = editingCourseIds.includes(c.id);
+                                return (
+                                  <label
+                                    key={c.id}
+                                    className={`course-pill-check ${checked ? 'checked' : ''}`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleEditCourse(c.id)}
+                                    />
+                                    <span>{c.title}</span>
+                                  </label>
+                                );
+                              })
+                            )}
+                          </div>
+                          <div className="user-courses-assign-actions">
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-xs"
+                              disabled={savingCourses}
+                              onClick={() => void handleSaveUserCourses(u)}
+                            >
+                              {savingCourses ? 'Saving...' : 'Save Courses'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => setCoursesUserId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+
                       {isResetting ? (
                         <div className="user-password-reset-row">
                           <input

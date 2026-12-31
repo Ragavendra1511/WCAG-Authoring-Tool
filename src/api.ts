@@ -51,7 +51,13 @@ export const api = {
 
   listUsers: () => request<User[]>('/api/users'),
 
-  createUser: (input: { name: string; email: string; password: string; role: UserRole }) =>
+  createUser: (input: {
+    name: string;
+    email: string;
+    password: string;
+    role: UserRole;
+    courseIds?: string[];
+  }) =>
     request<User>('/api/users', {
       method: 'POST',
       body: JSON.stringify(input)
@@ -66,12 +72,27 @@ export const api = {
       body: JSON.stringify(input)
     }),
 
+  setUserCourses: (userId: string, courseIds: string[]) =>
+    request<User>(`/api/users/${userId}/courses`, {
+      method: 'PUT',
+      body: JSON.stringify({ courseIds })
+    }),
+
   deleteUser: (userId: string) =>
     request<{ ok: boolean }>(`/api/users/${userId}`, {
       method: 'DELETE'
     }),
 
   listCourses: () => request<CourseSummary[]>('/api/courses'),
+
+  getCourseAccess: (courseId: string) =>
+    request<{ courseId: string; assignedUserIds: string[] }>(`/api/courses/${courseId}/access`),
+
+  setCourseAccess: (courseId: string, userIds: string[]) =>
+    request<{ courseId: string; assignedUserIds: string[] }>(`/api/courses/${courseId}/access`, {
+      method: 'PUT',
+      body: JSON.stringify({ userIds })
+    }),
 
   getCourse: (courseId: string) => request<CourseDetail>(`/api/courses/${courseId}`),
 

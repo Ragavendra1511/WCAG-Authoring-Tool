@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  ChevronDown,
   Edit3,
   KeyRound,
   Layers,
@@ -12,6 +13,7 @@ import {
   Users
 } from 'lucide-react';
 import type { CourseSummary, User } from '../types';
+import { CourseAccessModal } from './CourseAccessModal';
 import { CourseModal } from './CourseModal';
 
 interface HomePageProps {
@@ -22,6 +24,7 @@ interface HomePageProps {
   onOpenUsers: () => void;
   onOpenChangePassword: () => void;
   onLogout: () => void;
+  onRefreshCourses: () => Promise<void>;
   onCreateCourse: (values: {
     title: string;
     subtitle: string;
@@ -50,6 +53,7 @@ export function HomePage({
   onOpenUsers,
   onOpenChangePassword,
   onLogout,
+  onRefreshCourses,
   onCreateCourse,
   onUpdateCourse,
   onDeleteCourse
@@ -57,11 +61,33 @@ export function HomePage({
   const isAdmin = user.role === 'admin';
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [accessCourse, setAccessCourse] = useState<CourseSummary | null>(null);
   const [modalState, setModalState] = useState<
     | { open: false }
     | { open: true; mode: 'create' }
     | { open: true; mode: 'edit'; course: CourseSummary }
   >({ open: false });
+
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [menuOpen]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -102,54 +128,89 @@ export function HomePage({
           </div>
 
           <div className="home-header-actions">
-            <div className="user-pill" title={user.email}>
-              <span className="user-pill-name">{user.name}</span>
-              <span className={`role-tag ${isAdmin ? 'admin' : 'learner'}`}>
-                {isAdmin ? 'Admin' : 'Learner'}
-              </span>
-            </div>
             {isAdmin ? (
-              <>
-                <button
-                  type="button"
-                  id="btn-manage-users"
-                  className="btn btn-secondary btn-sm"
-                  onClick={onOpenUsers}
-                >
-                  <Users size={15} />
-                  <span>Manage Users</span>
-                </button>
-                <button
-                  type="button"
-                  id="btn-new-course"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => setModalState({ open: true, mode: 'create' })}
-                >
-                  <Plus size={16} />
-                  <span>New Course</span>
-                </button>
-              </>
+              <button
+                type="button"
+                id="btn-new-course"
+                className="btn btn-primary btn-sm"
+                onClick={() => setModalState({ open: true, mode: 'create' })}
+              >
+                <Plus size={16} />
+                <span>New Course</span>
+              </button>
             ) : null}
-            <button
-              type="button"
-              id="btn-change-password"
-              className="btn btn-ghost btn-sm"
-              title="Change password"
-              onClick={onOpenChangePassword}
-            >
-              <KeyRound size={15} />
-              <span className="hide-sm">Change Password</span>
-            </button>
-            <button
-              type="button"
-              id="btn-logout"
-              className="btn btn-ghost btn-sm"
-              title="Sign out"
-              onClick={onLogout}
-            >
-              <LogOut size={15} />
-              <span className="hide-sm">Sign Out</span>
-            </button>
+
+            <div className="user-menu-wrap" ref={menuRef}>
+              <button
+                type="button"
+                id="btn-user-menu"
+                className="user-menu-trigger"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+              >
+                <span className="user-pill-name">{user.name}</span>
+                <span className={`role-tag ${isAdmin ? 'admin' : 'learner'}`}>
+                  {isAdmin ? 'Admin' : 'Learner'}
+                </span>
+                <ChevronDown size={14} className={`user-menu-caret ${menuOpen ? 'open' : ''}`} />
+              </button>
+
+              {menuOpen ? (
+                <div className="user-dropdown" role="menu" aria-label="Account options">
+                  <div className="user-dropdown-header">
+                    <span className="user-dropdown-name">{user.name}</span>
+                    <span className="user-dropdown-email">{user.email}</span>
+                  </div>
+
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      id="btn-manage-users"
+                      className="user-dropdown-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenUsers();
+                      }}
+                    >
+                      <Users size={15} />
+                      <span>Manage Users</span>
+                    </button>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    id="btn-change-password"
+                    className="user-dropdown-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenChangePassword();
+                    }}
+                  >
+                    <KeyRound size={15} />
+                    <span>Change Password</span>
+                  </button>
+
+                  <div className="user-dropdown-divider" />
+
+                  <button
+                    type="button"
+                    id="btn-logout"
+                    className="user-dropdown-item danger"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLogout();
+                    }}
+                  >
+                    <LogOut size={15} />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       </header>
@@ -188,10 +249,12 @@ export function HomePage({
           <div className="catalog-empty">
             <p>
               {courses.length === 0
-                ? 'You have no courses yet. Create your first course to get started.'
+                ? isAdmin
+                  ? 'You have no courses yet. Create your first course to get started.'
+                  : 'No courses have been assigned to your account yet. Contact your administrator for access.'
                 : 'No courses matched your current filter.'}
             </p>
-            {courses.length === 0 ? (
+            {courses.length === 0 && isAdmin ? (
               <button
                 type="button"
                 className="btn btn-primary"
@@ -236,6 +299,12 @@ export function HomePage({
                       {course.stats.totalItems}{' '}
                       {course.stats.totalItems === 1 ? 'page' : 'pages'}
                     </span>
+                    {isAdmin && typeof course.assignedLearnerCount === 'number' ? (
+                      <span className="course-access-meta">
+                        <Users size={12} /> {course.assignedLearnerCount}{' '}
+                        {course.assignedLearnerCount === 1 ? 'learner' : 'learners'}
+                      </span>
+                    ) : null}
                   </div>
 
                   <h2 className="course-card-title" onClick={() => onOpenCourse(course.id)}>
@@ -279,6 +348,15 @@ export function HomePage({
 
                     {isAdmin ? (
                       <div className="course-card-secondary-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Manage learner access"
+                          aria-label={`Manage learner access for ${course.title}`}
+                          onClick={() => setAccessCourse(course)}
+                        >
+                          <Users size={15} />
+                        </button>
                         <button
                           type="button"
                           className="icon-btn"
@@ -346,6 +424,12 @@ export function HomePage({
             await onCreateCourse(values);
           }
         }}
+      />
+
+      <CourseAccessModal
+        course={accessCourse}
+        onClose={() => setAccessCourse(null)}
+        onSaved={onRefreshCourses}
       />
     </div>
   );

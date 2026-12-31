@@ -6,6 +6,7 @@ export interface User {
   name: string;
   role: UserRole;
   createdAt?: string;
+  assignedCourseIds?: string[];
 }
 
 export type CalloutVariant = 'info' | 'tip' | 'note' | 'warning';
@@ -93,6 +94,7 @@ export interface CourseSummary {
   createdAt: string;
   updatedAt: string;
   stats: CourseStats;
+  assignedLearnerCount?: number;
 }
 
 export interface CourseDetail extends CourseSummary {

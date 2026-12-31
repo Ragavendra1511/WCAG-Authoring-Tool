@@ -432,13 +432,34 @@ app.post('/api/auth/change-password', requireAuth, async (req, res, next) => {
   }
 });
 
+async function userHasCourseAccess(user, courseId) {
+  if (user.role === 'admin') return true;
+  const row = await queryGet(
+    'SELECT 1 AS ok FROM course_access WHERE userId = ? AND courseId = ?',
+    [user.id, courseId]
+  );
+  return Boolean(row);
+}
+
 // Admin User Management endpoints
 app.get('/api/users', requireAdmin, async (_req, res, next) => {
   try {
     const users = await queryAll(
       'SELECT id, email, name, role, createdAt FROM users ORDER BY createdAt ASC'
     );
-    res.json(users);
+    const accessRows = await queryAll('SELECT userId, courseId FROM course_access');
+    const byUser = new Map();
+    for (const row of accessRows) {
+      const list = byUser.get(row.userId) || [];
+      list.push(row.courseId);
+      byUser.set(row.userId, list);
+    }
+    res.json(
+      users.map((u) => ({
+        ...u,
+        assignedCourseIds: byUser.get(u.id) || []
+      }))
+    );
   } catch (err) {
     next(err);
   }
@@ -446,7 +467,7 @@ app.get('/api/users', requireAdmin, async (_req, res, next) => {
 
 app.post('/api/users', requireAdmin, async (req, res, next) => {
   try {
-    const { name, email, password, role = 'learner' } = req.body || {};
+    const { name, email, password, role = 'learner', courseIds = [] } = req.body || {};
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: 'Name is required.' });
     }
@@ -471,11 +492,26 @@ app.post('/api/users', requireAdmin, async (req, res, next) => {
       [userId, normalizedEmail, String(name).trim(), hashPassword(String(password)), safeRole, now]
     );
 
+    const assignedCourseIds = [];
+    if (Array.isArray(courseIds) && courseIds.length > 0) {
+      const validCourses = await queryAll('SELECT id FROM courses');
+      const validSet = new Set(validCourses.map((c) => c.id));
+      for (const cid of courseIds) {
+        if (typeof cid === 'string' && validSet.has(cid) && !assignedCourseIds.includes(cid)) {
+          await execute(
+            'INSERT OR IGNORE INTO course_access (userId, courseId, assignedAt) VALUES (?, ?, ?)',
+            [userId, cid, now]
+          );
+          assignedCourseIds.push(cid);
+        }
+      }
+    }
+
     const created = await queryGet(
       'SELECT id, email, name, role, createdAt FROM users WHERE id = ?',
       [userId]
     );
-    res.status(201).json(created);
+    res.status(201).json({ ...created, assignedCourseIds });
   } catch (err) {
     next(err);
   }
@@ -517,11 +553,44 @@ app.patch('/api/users/:userId', requireAdmin, async (req, res, next) => {
       }
     }
 
+    const accessRows = await queryAll('SELECT courseId FROM course_access WHERE userId = ?', [
+      existing.id
+    ]);
     const updated = await queryGet(
       'SELECT id, email, name, role, createdAt FROM users WHERE id = ?',
       [existing.id]
     );
-    res.json(updated);
+    res.json({ ...updated, assignedCourseIds: accessRows.map((r) => r.courseId) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/users/:userId/courses', requireAdmin, async (req, res, next) => {
+  try {
+    const existing = await queryGet('SELECT id, email, name, role, createdAt FROM users WHERE id = ?', [
+      req.params.userId
+    ]);
+    if (!existing) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const courseIds = Array.isArray(req.body?.courseIds) ? req.body.courseIds : [];
+    const validCourses = await queryAll('SELECT id FROM courses');
+    const validSet = new Set(validCourses.map((c) => c.id));
+    const uniqueValid = [...new Set(courseIds.filter((cid) => typeof cid === 'string' && validSet.has(cid)))];
+
+    await execute('DELETE FROM course_access WHERE userId = ?', [existing.id]);
+    const now = new Date().toISOString();
+    for (const cid of uniqueValid) {
+      await execute('INSERT INTO course_access (userId, courseId, assignedAt) VALUES (?, ?, ?)', [
+        existing.id,
+        cid,
+        now
+      ]);
+    }
+
+    res.json({ ...existing, assignedCourseIds: uniqueValid });
   } catch (err) {
     next(err);
   }
@@ -545,7 +614,36 @@ app.delete('/api/users/:userId', requireAdmin, async (req, res, next) => {
 // Courses endpoints
 app.get('/api/courses', requireAuth, async (req, res, next) => {
   try {
-    const rows = await queryAll('SELECT * FROM courses ORDER BY sortOrder ASC, createdAt DESC');
+    const rows =
+      req.user.role === 'admin'
+        ? await queryAll('SELECT * FROM courses ORDER BY sortOrder ASC, createdAt DESC')
+        : await queryAll(
+            `
+              SELECT c.*
+              FROM courses c
+              INNER JOIN course_access ca ON ca.courseId = c.id
+              WHERE ca.userId = ?
+              ORDER BY c.sortOrder ASC, c.createdAt DESC
+            `,
+            [req.user.id]
+          );
+
+    const accessCounts = new Map();
+    if (req.user.role === 'admin') {
+      const counts = await queryAll(
+        `
+          SELECT ca.courseId, COUNT(*) AS cnt
+          FROM course_access ca
+          INNER JOIN users u ON u.id = ca.userId
+          WHERE u.role = 'learner'
+          GROUP BY ca.courseId
+        `
+      );
+      for (const row of counts) {
+        accessCounts.set(row.courseId, Number(row.cnt || 0));
+      }
+    }
+
     const summaries = await Promise.all(
       rows.map(async (course) => {
         const payload = await buildCoursePayload(course, req.user.id);
@@ -559,11 +657,60 @@ app.get('/api/courses', requireAuth, async (req, res, next) => {
           sortOrder: payload.sortOrder,
           createdAt: payload.createdAt,
           updatedAt: payload.updatedAt,
-          stats: payload.stats
+          stats: payload.stats,
+          ...(req.user.role === 'admin'
+            ? { assignedLearnerCount: accessCounts.get(payload.id) || 0 }
+            : {})
         };
       })
     );
     res.json(summaries);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/courses/:courseId/access', requireAdmin, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT id FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    const rows = await queryAll('SELECT userId FROM course_access WHERE courseId = ?', [course.id]);
+    res.json({
+      courseId: course.id,
+      assignedUserIds: rows.map((r) => r.userId)
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/courses/:courseId/access', requireAdmin, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT id FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    const userIds = Array.isArray(req.body?.userIds) ? req.body.userIds : [];
+    const validUsers = await queryAll("SELECT id FROM users WHERE role = 'learner'");
+    const validSet = new Set(validUsers.map((u) => u.id));
+    const uniqueValid = [...new Set(userIds.filter((uid) => typeof uid === 'string' && validSet.has(uid)))];
+
+    await execute('DELETE FROM course_access WHERE courseId = ?', [course.id]);
+    const now = new Date().toISOString();
+    for (const uid of uniqueValid) {
+      await execute('INSERT INTO course_access (userId, courseId, assignedAt) VALUES (?, ?, ?)', [
+        uid,
+        course.id,
+        now
+      ]);
+    }
+
+    res.json({
+      courseId: course.id,
+      assignedUserIds: uniqueValid
+    });
   } catch (err) {
     next(err);
   }
@@ -643,6 +790,9 @@ app.get('/api/courses/:courseId', requireAuth, async (req, res, next) => {
     const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
     if (!course) {
       return res.status(404).json({ error: 'Course not found' });
+    }
+    if (!(await userHasCourseAccess(req.user, course.id))) {
+      return res.status(403).json({ error: 'You do not have access to this course.' });
     }
     res.json(await buildCoursePayload(course, req.user.id));
   } catch (err) {
@@ -974,6 +1124,9 @@ app.put('/api/courses/:courseId/progress', requireAuth, async (req, res, next) =
     if (!course) {
       return res.status(404).json({ error: 'Course not found' });
     }
+    if (!(await userHasCourseAccess(req.user, course.id))) {
+      return res.status(403).json({ error: 'You do not have access to this course.' });
+    }
     const { itemKey, visited, completed } = req.body || {};
     if (!itemKey || typeof itemKey !== 'string') {
       return res.status(400).json({ error: 'itemKey is required' });
@@ -1013,6 +1166,9 @@ app.post('/api/courses/:courseId/progress/reset', requireAuth, async (req, res, 
     const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
     if (!course) {
       return res.status(404).json({ error: 'Course not found' });
+    }
+    if (!(await userHasCourseAccess(req.user, course.id))) {
+      return res.status(403).json({ error: 'You do not have access to this course.' });
     }
     await execute('DELETE FROM progress WHERE userId = ? AND courseId = ?', [
       req.user.id,
