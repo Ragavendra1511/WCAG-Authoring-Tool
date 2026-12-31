@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowRight,
   BookOpen,
   ChevronDown,
+  Download,
   Edit3,
+  FileCode2,
+  FileJson,
   KeyRound,
   Layers,
   LogOut,
@@ -14,9 +18,16 @@ import {
   Users,
   X
 } from 'lucide-react';
+import { api } from '../api';
 import { promptPwaInstall, usePwaState } from '../pwa';
 import type { CourseSummary, User } from '../types';
+import {
+  downloadFullArchiveZip,
+  downloadJsonBackup,
+  downloadMarkdownForCourse
+} from '../utils/courseBackup';
 import { ActionDialog } from './ActionDialog';
+import { BackupModal } from './BackupModal';
 import { CourseAccessModal } from './CourseAccessModal';
 import { CourseModal } from './CourseModal';
 
@@ -67,6 +78,10 @@ export function HomePage({
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [exportMenuCourseId, setExportMenuCourseId] = useState<string | null>(null);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [installHelpOpen, setInstallHelpOpen] = useState(false);
   const [accessCourse, setAccessCourse] = useState<CourseSummary | null>(null);
   const [deleteCourseTarget, setDeleteCourseTarget] = useState<CourseSummary | null>(null);
@@ -79,14 +94,21 @@ export function HomePage({
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !exportMenuCourseId) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement;
+      if (menuRef.current && !menuRef.current.contains(target)) {
         setMenuOpen(false);
+      }
+      if (!target.closest('.course-export-wrap')) {
+        setExportMenuCourseId(null);
       }
     };
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setExportMenuCourseId(null);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleEscape);
@@ -94,7 +116,38 @@ export function HomePage({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [menuOpen]);
+  }, [menuOpen, exportMenuCourseId]);
+
+  const handleCourseExport = async (
+    courseId: string,
+    format: 'json' | 'zip' | 'md'
+  ) => {
+    setExportMenuCourseId(null);
+    setExportError(null);
+    setExportStatus(
+      format === 'zip' ? 'Preparing full ZIP archive (downloading media)...' : 'Exporting course...'
+    );
+    try {
+      const payload = await api.exportCourse(courseId);
+      if (format === 'json') {
+        downloadJsonBackup(payload);
+        setExportStatus(null);
+      } else if (format === 'md') {
+        if (payload.courses[0]) {
+          downloadMarkdownForCourse(payload.courses[0]);
+        }
+        setExportStatus(null);
+      } else {
+        await downloadFullArchiveZip(payload, {
+          onProgress: (_done, _total, label) => setExportStatus(label)
+        });
+        setExportStatus(null);
+      }
+    } catch (err) {
+      setExportStatus(null);
+      setExportError(err instanceof Error ? err.message : 'Unable to export course');
+    }
+  };
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -171,19 +224,34 @@ export function HomePage({
                   </div>
 
                   {isAdmin ? (
-                    <button
-                      type="button"
-                      id="btn-manage-users"
-                      className="user-dropdown-item"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onOpenUsers();
-                      }}
-                    >
-                      <Users size={15} />
-                      <span>Manage Users</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        id="btn-manage-users"
+                        className="user-dropdown-item"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenUsers();
+                        }}
+                      >
+                        <Users size={15} />
+                        <span>Manage Users</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-backup-restore"
+                        className="user-dropdown-item"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setBackupModalOpen(true);
+                        }}
+                      >
+                        <Archive size={15} />
+                        <span>Backup &amp; Restore</span>
+                      </button>
+                    </>
                   ) : null}
 
                   <button
@@ -243,6 +311,16 @@ export function HomePage({
       </header>
 
       <main className="home-main">
+        {exportError ? (
+          <div className="editor-error" role="alert">
+            {exportError}
+          </div>
+        ) : null}
+        {exportStatus ? (
+          <div className="backup-progress-banner" role="status">
+            <span>{exportStatus}</span>
+          </div>
+        ) : null}
         <section className="catalog-controls" aria-label="Filter courses">
           <div className="search-box">
             <Search size={16} className="search-icon" />
@@ -402,6 +480,58 @@ export function HomePage({
                         >
                           <Layers size={15} />
                         </button>
+                        <div className="course-export-wrap">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Export or back up course"
+                            aria-label={`Export or back up ${course.title}`}
+                            aria-haspopup="menu"
+                            aria-expanded={exportMenuCourseId === course.id}
+                            onClick={() =>
+                              setExportMenuCourseId((prev) =>
+                                prev === course.id ? null : course.id
+                              )
+                            }
+                          >
+                            <Download size={15} />
+                          </button>
+                          {exportMenuCourseId === course.id ? (
+                            <div
+                              className="export-dropdown upward"
+                              role="menu"
+                              aria-label={`Export ${course.title}`}
+                            >
+                              <button
+                                type="button"
+                                className="user-dropdown-item"
+                                role="menuitem"
+                                onClick={() => void handleCourseExport(course.id, 'json')}
+                              >
+                                <FileJson size={15} />
+                                <span>Backup (.json)</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="user-dropdown-item"
+                                role="menuitem"
+                                onClick={() => void handleCourseExport(course.id, 'zip')}
+                              >
+                                <Archive size={15} />
+                                <span>Full Archive (.zip + media)</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="user-dropdown-item"
+                                role="menuitem"
+                                onClick={() => void handleCourseExport(course.id, 'md')}
+                              >
+                                <FileCode2 size={15} />
+                                <span>Markdown (.md)</span>
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
                         <button
                           type="button"
                           className="icon-btn danger"
@@ -449,6 +579,13 @@ export function HomePage({
         course={accessCourse}
         onClose={() => setAccessCourse(null)}
         onSaved={onRefreshCourses}
+      />
+
+      <BackupModal
+        open={backupModalOpen}
+        courseCount={courses.length}
+        onClose={() => setBackupModalOpen(false)}
+        onImported={onRefreshCourses}
       />
 
       <ActionDialog

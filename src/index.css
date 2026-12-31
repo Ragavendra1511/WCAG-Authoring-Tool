@@ -342,7 +342,7 @@ a {
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
-  overflow: hidden;
+  overflow: visible;
   display: flex;
   flex-direction: column;
   box-shadow: var(--shadow-sm);
@@ -360,6 +360,7 @@ a {
   aspect-ratio: 16 / 9;
   background: #edf1f7;
   overflow: hidden;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   cursor: pointer;
 }
 
@@ -2553,3 +2554,229 @@ a {
   background: var(--danger-soft);
   color: var(--danger);
 }
+
+/* Backup Modal & Export Menus */
+.export-menu-wrap,
+.course-export-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.export-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 225px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 5px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.export-dropdown.upward {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.backup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.backup-section-head h3 {
+  margin: 0 0 2px;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.backup-section-head .muted-text {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.backup-export-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.backup-option-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.backup-option-card:hover:not(:disabled) {
+  border-color: var(--accent-blue);
+  background: #f8fafc;
+  box-shadow: var(--shadow-sm);
+}
+
+.backup-option-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.backup-option-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.backup-option-icon.blue {
+  background: var(--accent-blue-soft);
+  color: var(--accent-blue);
+}
+
+.backup-option-icon.green {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.backup-option-icon.slate {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.backup-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.backup-option-text strong {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.backup-option-text span {
+  font-size: 0.77rem;
+  color: var(--text-muted);
+}
+
+.backup-option-dl {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.backup-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 4px 0;
+}
+
+.backup-import-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.backup-selected-file {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.backup-preview-box {
+  border: 1px solid var(--border-strong);
+  background: #f8fafc;
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.backup-preview-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.backup-preview-summary strong {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.backup-preview-summary span {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.backup-preview-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.backup-preview-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.backup-preview-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.backup-status-banner,
+.backup-progress-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.backup-progress-banner {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-blue-soft);
+  color: var(--accent-blue);
+  font-size: 0.84rem;
+  font-weight: 500;
+  margin-bottom: 12px;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -12,6 +13,8 @@ import {
   Download,
   Edit3,
   Eye,
+  FileCode2,
+  FileJson,
   Menu,
   Pencil,
   Plus,
@@ -22,7 +25,12 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { ActiveNode, CourseDetail, LessonBlock, ModuleItem, User } from '../types';
-import { blocksToMarkdown } from '../utils/markdownBlocks';
+import {
+  courseDetailToBackupItem,
+  downloadFullArchiveZip,
+  downloadJsonBackup,
+  downloadMarkdownForCourse
+} from '../utils/courseBackup';
 import { BlockRenderer } from './BlockRenderer';
 import { ActionDialog } from './ActionDialog';
 import { CourseModal } from './CourseModal';
@@ -225,22 +233,61 @@ export function CourseWorkspace({
     onCourseUpdated(updated);
   };
 
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportBusyLabel, setExportBusyLabel] = useState<string | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [exportMenuOpen]);
+
   const handleExportMarkdown = () => {
-    const sections = course.modules.map((mod) => {
-      const modBody = blocksToMarkdown(mod.blocks);
-      const subParts = mod.lessons
-        .map((les) => `## ${les.title}\n\n${blocksToMarkdown(les.blocks)}`)
-        .join('\n\n');
-      return `# ${mod.title}\n\n${modBody}${subParts ? `\n\n${subParts}` : ''}`;
+    setExportMenuOpen(false);
+    downloadMarkdownForCourse(course);
+  };
+
+  const handleExportJson = () => {
+    setExportMenuOpen(false);
+    downloadJsonBackup({
+      format: 'course-studio-backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      courses: [courseDetailToBackupItem(course)]
     });
-    const fullDoc = `# ${course.title}\n\n${course.description ? `${course.description}\n\n` : ''}${sections.join('\n\n---\n\n')}\n`;
-    const blob = new Blob([fullDoc], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${course.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+  };
+
+  const handleExportZip = async () => {
+    setExportMenuOpen(false);
+    setExportBusyLabel('Preparing archive...');
+    try {
+      await downloadFullArchiveZip(
+        {
+          format: 'course-studio-backup',
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          courses: [courseDetailToBackupItem(course)]
+        },
+        {
+          onProgress: (_done, _total, label) => setExportBusyLabel(label)
+        }
+      );
+    } finally {
+      setExportBusyLabel(null);
+    }
   };
 
   return (
@@ -267,15 +314,66 @@ export function CourseWorkspace({
         </div>
 
         <div className="workspace-topbar-right">
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            title="Export entire course as Markdown"
-            onClick={handleExportMarkdown}
-          >
-            <Download size={14} />
-            <span className="hide-sm">Export .md</span>
-          </button>
+          {isAdmin ? (
+            <div className="export-menu-wrap" ref={exportMenuRef}>
+              <button
+                type="button"
+                id="btn-workspace-export"
+                className="btn btn-ghost btn-sm"
+                title="Export or back up this course"
+                aria-haspopup="menu"
+                aria-expanded={exportMenuOpen}
+                disabled={Boolean(exportBusyLabel)}
+                onClick={() => setExportMenuOpen((v) => !v)}
+              >
+                <Download size={14} />
+                <span className="hide-sm">{exportBusyLabel || 'Export'}</span>
+                <ChevronDown size={13} />
+              </button>
+
+              {exportMenuOpen ? (
+                <div className="export-dropdown" role="menu" aria-label="Export course options">
+                  <button
+                    type="button"
+                    className="user-dropdown-item"
+                    role="menuitem"
+                    onClick={handleExportMarkdown}
+                  >
+                    <FileCode2 size={15} />
+                    <span>Markdown (.md)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="user-dropdown-item"
+                    role="menuitem"
+                    onClick={handleExportJson}
+                  >
+                    <FileJson size={15} />
+                    <span>Backup (.json)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="user-dropdown-item"
+                    role="menuitem"
+                    onClick={() => void handleExportZip()}
+                  >
+                    <Archive size={15} />
+                    <span>Full Archive (.zip + media)</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              title="Export entire course as Markdown"
+              onClick={handleExportMarkdown}
+            >
+              <Download size={14} />
+              <span className="hide-sm">Export .md</span>
+            </button>
+          )}
           {isAdmin ? (
             <>
               <button

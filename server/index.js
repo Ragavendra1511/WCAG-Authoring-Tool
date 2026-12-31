@@ -252,8 +252,96 @@ async function buildCoursePayload(courseRow, userId) {
   };
 }
 
+function normalizeImportedBlocks(rawBlocks) {
+  if (!Array.isArray(rawBlocks)) return [];
+  const validBlocks = [];
+  for (const blk of rawBlocks) {
+    if (!blk || typeof blk !== 'object' || typeof blk.type !== 'string') continue;
+    const id = makeId('blk');
+    switch (blk.type) {
+      case 'text':
+        validBlocks.push({
+          id,
+          type: 'text',
+          markdown: typeof blk.markdown === 'string' ? blk.markdown : ''
+        });
+        break;
+      case 'callout':
+        validBlocks.push({
+          id,
+          type: 'callout',
+          variant: ['info', 'tip', 'note', 'warning'].includes(blk.variant) ? blk.variant : 'info',
+          title: typeof blk.title === 'string' && blk.title.trim() ? blk.title : 'Introduction:',
+          markdown: typeof blk.markdown === 'string' ? blk.markdown : ''
+        });
+        break;
+      case 'image':
+        validBlocks.push({
+          id,
+          type: 'image',
+          url: typeof blk.url === 'string' ? blk.url : '',
+          alt: blk.decorative ? '' : typeof blk.alt === 'string' ? blk.alt : '',
+          caption: typeof blk.caption === 'string' ? blk.caption : undefined,
+          decorative: Boolean(blk.decorative),
+          width: typeof blk.width === 'number' && blk.width > 0 ? Math.round(blk.width) : undefined,
+          height: typeof blk.height === 'number' && blk.height > 0 ? Math.round(blk.height) : undefined
+        });
+        break;
+      case 'video':
+        validBlocks.push({
+          id,
+          type: 'video',
+          url: typeof blk.url === 'string' ? blk.url : '',
+          title: typeof blk.title === 'string' ? blk.title : undefined,
+          caption: typeof blk.caption === 'string' ? blk.caption : undefined
+        });
+        break;
+      case 'file':
+        validBlocks.push({
+          id,
+          type: 'file',
+          url: typeof blk.url === 'string' ? blk.url : '',
+          fileName: typeof blk.fileName === 'string' ? blk.fileName : 'Download',
+          fileSize: typeof blk.fileSize === 'number' ? blk.fileSize : undefined,
+          mimeType: typeof blk.mimeType === 'string' ? blk.mimeType : undefined,
+          description: typeof blk.description === 'string' ? blk.description : undefined
+        });
+        break;
+      default:
+        break;
+    }
+  }
+  return validBlocks;
+}
+
+async function serializeCourseForBackup(courseRow) {
+  const payload = await buildCoursePayload(courseRow, null);
+  return {
+    title: payload.title,
+    subtitle: payload.subtitle,
+    description: payload.description,
+    category: payload.category,
+    coverImage: payload.coverImage,
+    sortOrder: payload.sortOrder,
+    createdAt: payload.createdAt,
+    updatedAt: payload.updatedAt,
+    modules: payload.modules.map((mod) => ({
+      title: mod.title,
+      bannerImage: mod.bannerImage,
+      sortOrder: mod.sortOrder,
+      blocks: Array.isArray(mod.blocks) ? mod.blocks : [],
+      lessons: mod.lessons.map((les) => ({
+        title: les.title,
+        bannerImage: les.bannerImage,
+        sortOrder: les.sortOrder,
+        blocks: Array.isArray(les.blocks) ? les.blocks : []
+      }))
+    }))
+  };
+}
+
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true });
+  res.set('Cache-Control', 'no-store').json({ ok: true });
 });
 
 // Authentication endpoints
@@ -784,6 +872,156 @@ app.post('/api/courses', requireAdmin, async (req, res, next) => {
   }
 });
 
+// Export all courses as portable JSON backup (admin only)
+app.get('/api/courses/export', requireAdmin, async (_req, res, next) => {
+  try {
+    const rows = await queryAll('SELECT * FROM courses ORDER BY sortOrder ASC, createdAt DESC');
+    const courses = await Promise.all(rows.map((row) => serializeCourseForBackup(row)));
+    res.json({
+      format: 'course-studio-backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      courses
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Import one or more courses from a backup JSON payload (admin only)
+app.post('/api/courses/import', requireAdmin, async (req, res, next) => {
+  try {
+    const rawBody = req.body?.backup ?? req.body;
+    const rawCourses = Array.isArray(rawBody?.courses)
+      ? rawBody.courses
+      : rawBody && typeof rawBody.title === 'string'
+        ? [rawBody]
+        : null;
+
+    if (!rawCourses || rawCourses.length === 0) {
+      return res
+        .status(400)
+        .json({ error: 'Backup file must contain at least one course with a title.' });
+    }
+
+    const maxOrder = await queryGet('SELECT COALESCE(MAX(sortOrder), -1) AS m FROM courses');
+    let nextSortOrder = Number(maxOrder?.m ?? -1) + 1;
+    const importedSummaries = [];
+
+    for (const item of rawCourses) {
+      if (!item || typeof item !== 'object' || typeof item.title !== 'string' || !item.title.trim()) {
+        continue;
+      }
+
+      const now = new Date().toISOString();
+      const courseId = makeId('course');
+      await execute(
+        `
+        INSERT INTO courses (id, title, subtitle, description, category, coverImage, sortOrder, createdAt, updatedAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+        [
+          courseId,
+          item.title.trim(),
+          typeof item.subtitle === 'string' ? item.subtitle.trim() : '',
+          typeof item.description === 'string' ? item.description.trim() : '',
+          typeof item.category === 'string' && item.category.trim()
+            ? item.category.trim()
+            : 'General',
+          typeof item.coverImage === 'string' ? item.coverImage.trim() : '',
+          nextSortOrder++,
+          now,
+          now
+        ]
+      );
+
+      const modules = Array.isArray(item.modules) ? item.modules : [];
+      for (let mIdx = 0; mIdx < modules.length; mIdx += 1) {
+        const mod = modules[mIdx];
+        if (!mod || typeof mod !== 'object') continue;
+        const moduleId = makeId('mod');
+        const modTitle =
+          typeof mod.title === 'string' && mod.title.trim() ? mod.title.trim() : `Module ${mIdx + 1}`;
+        const modBlocks = normalizeImportedBlocks(mod.blocks);
+
+        await execute(
+          `
+          INSERT INTO modules (id, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+          [
+            moduleId,
+            courseId,
+            modTitle,
+            typeof mod.bannerImage === 'string' ? mod.bannerImage.trim() : '',
+            JSON.stringify(modBlocks),
+            mIdx,
+            now,
+            now
+          ]
+        );
+
+        const lessons = Array.isArray(mod.lessons) ? mod.lessons : [];
+        for (let lIdx = 0; lIdx < lessons.length; lIdx += 1) {
+          const les = lessons[lIdx];
+          if (!les || typeof les !== 'object') continue;
+          const lessonId = makeId('les');
+          const lesTitle =
+            typeof les.title === 'string' && les.title.trim()
+              ? les.title.trim()
+              : `Lesson ${lIdx + 1}`;
+          const lesBlocks = normalizeImportedBlocks(les.blocks);
+
+          await execute(
+            `
+            INSERT INTO lessons (id, moduleId, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
+            [
+              lessonId,
+              moduleId,
+              courseId,
+              lesTitle,
+              typeof les.bannerImage === 'string' ? les.bannerImage.trim() : '',
+              JSON.stringify(lesBlocks),
+              lIdx,
+              now,
+              now
+            ]
+          );
+        }
+      }
+
+      const created = await queryGet('SELECT * FROM courses WHERE id = ?', [courseId]);
+      const payload = await buildCoursePayload(created, req.user.id);
+      importedSummaries.push({
+        id: payload.id,
+        title: payload.title,
+        subtitle: payload.subtitle,
+        description: payload.description,
+        category: payload.category,
+        coverImage: payload.coverImage,
+        sortOrder: payload.sortOrder,
+        createdAt: payload.createdAt,
+        updatedAt: payload.updatedAt,
+        stats: payload.stats,
+        assignedLearnerCount: 0
+      });
+    }
+
+    if (importedSummaries.length === 0) {
+      return res.status(400).json({ error: 'No valid courses were found in the backup file.' });
+    }
+
+    res.status(201).json({
+      importedCount: importedSummaries.length,
+      courses: importedSummaries
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/api/courses/:courseId', requireAuth, async (req, res, next) => {
   try {
     const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
@@ -794,6 +1032,23 @@ app.get('/api/courses/:courseId', requireAuth, async (req, res, next) => {
       return res.status(403).json({ error: 'You do not have access to this course.' });
     }
     res.json(await buildCoursePayload(course, req.user.id));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/courses/:courseId/export', requireAdmin, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    res.json({
+      format: 'course-studio-backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      courses: [await serializeCourseForBackup(course)]
+    });
   } catch (err) {
     next(err);
   }

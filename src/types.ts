@@ -115,3 +115,42 @@ export interface UploadResponse {
   fileSize: number;
   mimeType: string;
 }
+
+export interface CourseBackupLesson {
+  title: string;
+  bannerImage: string;
+  sortOrder?: number;
+  blocks: LessonBlock[];
+}
+
+export interface CourseBackupModule {
+  title: string;
+  bannerImage: string;
+  sortOrder?: number;
+  blocks: LessonBlock[];
+  lessons: CourseBackupLesson[];
+}
+
+export interface CourseBackupItem {
+  title: string;
+  subtitle: string;
+  description: string;
+  category: string;
+  coverImage: string;
+  sortOrder?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  modules: CourseBackupModule[];
+}
+
+export interface CourseBackupPayload {
+  format: 'course-studio-backup';
+  version: number;
+  exportedAt: string;
+  courses: CourseBackupItem[];
+}
+
+export interface ImportCoursesResponse {
+  importedCount: number;
+  courses: CourseSummary[];
+}

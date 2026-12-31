@@ -1,4 +1,13 @@
-import type { CourseDetail, CourseSummary, LessonBlock, UploadResponse, User, UserRole } from './types';
+import type {
+  CourseBackupPayload,
+  CourseDetail,
+  CourseSummary,
+  ImportCoursesResponse,
+  LessonBlock,
+  UploadResponse,
+  User,
+  UserRole
+} from './types';
 
 async function readErrorMessage(res: Response): Promise<string> {
   const fallback = `Request failed (${res.status})`;
@@ -144,6 +153,17 @@ export const api = {
   deleteCourse: (courseId: string) =>
     request<{ ok: boolean }>(`/api/courses/${courseId}`, {
       method: 'DELETE'
+    }),
+
+  exportCourses: () => request<CourseBackupPayload>('/api/courses/export'),
+
+  exportCourse: (courseId: string) =>
+    request<CourseBackupPayload>(`/api/courses/${courseId}/export`),
+
+  importCourses: (backup: CourseBackupPayload) =>
+    request<ImportCoursesResponse>('/api/courses/import', {
+      method: 'POST',
+      body: JSON.stringify({ backup })
     }),
 
   createModule: (courseId: string, title: string) =>
