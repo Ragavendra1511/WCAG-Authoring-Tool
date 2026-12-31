@@ -2,10 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { v2 as cloudinary } from 'cloudinary';
 import cors from 'cors';
 import express from 'express';
 import multer from 'multer';
-import { v2 as cloudinary } from 'cloudinary';
 import { execute, hashPassword, initDb, queryAll, queryGet, verifyPassword } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -34,16 +34,17 @@ app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
 // Serve uploaded media/files cleanly (with optional ?download=1 to force attachment filename)
-app.get('/uploads/:filename', (req, res, next) => {
+app.get('/uploads/:filename', (req, res) => {
   const safeName = path.basename(req.params.filename);
   const fullPath = path.join(uploadsDir, safeName);
   if (!fs.existsSync(fullPath)) {
     return res.status(404).json({ error: 'File not found' });
   }
   if (req.query.download === '1') {
-    const original = typeof req.query.name === 'string' && req.query.name.trim()
-      ? path.basename(req.query.name.trim())
-      : safeName;
+    const original =
+      typeof req.query.name === 'string' && req.query.name.trim()
+        ? path.basename(req.query.name.trim())
+        : safeName;
     return res.download(fullPath, original);
   }
   return res.sendFile(fullPath);
@@ -52,24 +53,25 @@ app.get('/uploads/:filename', (req, res, next) => {
 // Serve seed assets in dev & prod
 app.use('/seed', express.static(path.join(rootDir, 'public', 'seed')));
 
-const storage = multer.diskStorage({
+const diskStorage = multer.diskStorage({
   destination: (_req, _file, cb) => {
     fs.mkdirSync(uploadsDir, { recursive: true });
     cb(null, uploadsDir);
   },
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname).slice(0, 16);
-    const base = path
-      .basename(file.originalname, ext)
-      .replace(/[^a-zA-Z0-9_-]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 48) || 'file';
+    const base =
+      path
+        .basename(file.originalname, ext)
+        .replace(/[^a-zA-Z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48) || 'file';
     cb(null, `${base}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}${ext}`);
   }
 });
 
 const upload = multer({
-  storage: useCloudinary ? multer.memoryStorage() : storage,
+  storage: useCloudinary ? multer.memoryStorage() : diskStorage,
   limits: { fileSize: 150 * 1024 * 1024 }
 });
 
@@ -106,12 +108,15 @@ async function getSessionUser(req) {
   const token = cookies[SESSION_COOKIE];
   if (!token) return null;
 
-  const row = await queryGet(`
+  const row = await queryGet(
+    `
       SELECT u.id, u.email, u.name, u.role, s.expiresAt
       FROM sessions s
       JOIN users u ON u.id = s.userId
       WHERE s.token = ?
-    `, [token]);
+    `,
+    [token]
+  );
 
   if (!row) return null;
   if (new Date(row.expiresAt).getTime() <= Date.now()) {
@@ -120,41 +125,59 @@ async function getSessionUser(req) {
   }
 
   return {
-    id: row.id,
-    email: row.email,
-    name: row.name,
-    role: row.role
+    id: String(row.id),
+    email: String(row.email),
+    name: String(row.name),
+    role: String(row.role)
   };
 }
 
 async function requireAuth(req, res, next) {
-  const user = await getSessionUser(req);
-  if (!user) {
-    return res.status(401).json({ error: 'Authentication required' });
+  try {
+    const user = await getSessionUser(req);
+    if (!user) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    req.user = user;
+    next();
+  } catch (err) {
+    next(err);
   }
-  req.user = user;
-  next();
 }
 
 async function requireAdmin(req, res, next) {
-  const user = await getSessionUser(req);
-  if (!user) {
-    return res.status(401).json({ error: 'Authentication required' });
+  try {
+    const user = await getSessionUser(req);
+    if (!user) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (user.role !== 'admin') {
+      return res.status(403).json({ error: 'Admin access required' });
+    }
+    req.user = user;
+    next();
+  } catch (err) {
+    next(err);
   }
-  if (user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-  req.user = user;
-  next();
 }
 
 async function buildCoursePayload(courseRow, userId) {
-  const modules = await queryAll('SELECT * FROM modules WHERE courseId = ? ORDER BY sortOrder ASC, createdAt ASC', [courseRow.id]);
+  const modules = await queryAll(
+    'SELECT * FROM modules WHERE courseId = ? ORDER BY sortOrder ASC, createdAt ASC',
+    [courseRow.id]
+  );
 
-  const lessons = await queryAll('SELECT * FROM lessons WHERE courseId = ? ORDER BY sortOrder ASC, createdAt ASC', [courseRow.id]);
+  const lessons = await queryAll(
+    'SELECT * FROM lessons WHERE courseId = ? ORDER BY sortOrder ASC, createdAt ASC',
+    [courseRow.id]
+  );
 
-  const progressRows = userId ? await queryAll('SELECT itemKey, visited, completed, updatedAt FROM progress WHERE courseId = ? AND userId = ?'
-        , [courseRow.id, userId]) : [];
+  const progressRows = userId
+    ? await queryAll(
+        'SELECT itemKey, visited, completed, updatedAt FROM progress WHERE courseId = ? AND userId = ?',
+        [courseRow.id, userId]
+      )
+    : [];
 
   const progress = {};
   for (const row of progressRows) {
@@ -175,7 +198,7 @@ async function buildCoursePayload(courseRow, userId) {
       title: lesson.title,
       bannerImage: lesson.bannerImage || '',
       blocks: parseBlocks(lesson.blocksJson),
-      sortOrder: lesson.sortOrder
+      sortOrder: Number(lesson.sortOrder || 0)
     });
     lessonsByModule.set(lesson.moduleId, arr);
   }
@@ -186,11 +209,10 @@ async function buildCoursePayload(courseRow, userId) {
     title: mod.title,
     bannerImage: mod.bannerImage || '',
     blocks: parseBlocks(mod.blocksJson),
-    sortOrder: mod.sortOrder,
+    sortOrder: Number(mod.sortOrder || 0),
     lessons: lessonsByModule.get(mod.id) || []
   }));
 
-  // Total trackable items: every module (landing/standalone page) + every nested lesson
   const totalItems = formattedModules.reduce((sum, m) => sum + 1 + m.lessons.length, 0);
   let completedItems = 0;
   let visitedItems = 0;
@@ -215,7 +237,7 @@ async function buildCoursePayload(courseRow, userId) {
     description: courseRow.description || '',
     category: courseRow.category || 'General',
     coverImage: courseRow.coverImage || '',
-    sortOrder: courseRow.sortOrder,
+    sortOrder: Number(courseRow.sortOrder || 0),
     createdAt: courseRow.createdAt,
     updatedAt: courseRow.updatedAt,
     modules: formattedModules,
@@ -236,520 +258,704 @@ app.get('/api/health', (_req, res) => {
 });
 
 // Authentication endpoints
-app.get('/api/auth/me', async (req, res) => {
-  const user = await getSessionUser(req);
-  if (!user) {
-    return res.status(401).json({ error: 'Not authenticated' });
-  }
-  res.json({ user });
-});
-
-app.post('/api/auth/login', async (req, res) => {
-  const { email, password } = req.body || {};
-  if (!email || !password) {
-    return res.status(400).json({ error: 'Email and password are required.' });
-  }
-
-  const normalizedEmail = String(email).trim().toLowerCase();
-  const user = db
-    .prepare('SELECT id, email, name, passwordHash, role FROM users WHERE LOWER(email) = ?')
-    .get(normalizedEmail);
-
-  if (!user || !verifyPassword(String(password), user.passwordHash)) {
-    return res.status(401).json({ error: 'Invalid email or password.' });
-  }
-
-  const token = crypto.randomBytes(32).toString('hex');
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
-
-  await queryGet('INSERT INTO sessions (token, userId, expiresAt, createdAt) VALUES (?, ?, ?, ?)').run(
-    token,
-    user.id,
-    expiresAt,
-    now.toISOString()
-  );
-
-  res.cookie(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 14 * 24 * 60 * 60 * 1000
-  });
-
-  res.json({
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role
+app.get('/api/auth/me', async (req, res, next) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user) {
+      return res.status(401).json({ error: 'Not authenticated' });
     }
-  });
+    res.json({ user });
+  } catch (err) {
+    next(err);
+  }
 });
 
-app.post('/api/auth/logout', async (req, res) => {
-  const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[SESSION_COOKIE];
-  if (token) {
-    await execute('DELETE FROM sessions WHERE token = ?', [token]);
+app.post('/api/auth/login', async (req, res, next) => {
+  try {
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required.' });
+    }
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const user = await queryGet(
+      'SELECT id, email, name, passwordHash, role FROM users WHERE LOWER(email) = ?',
+      [normalizedEmail]
+    );
+
+    if (!user || !verifyPassword(String(password), user.passwordHash)) {
+      return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
+
+    await execute(
+      'INSERT INTO sessions (token, userId, expiresAt, createdAt) VALUES (?, ?, ?, ?)',
+      [token, user.id, expiresAt, now.toISOString()]
+    );
+
+    res.cookie(SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: req.secure,
+      path: '/',
+      maxAge: 14 * 24 * 60 * 60 * 1000
+    });
+
+    res.json({
+      user: {
+        id: String(user.id),
+        email: String(user.email),
+        name: String(user.name),
+        role: String(user.role)
+      }
+    });
+  } catch (err) {
+    next(err);
   }
-  res.clearCookie(SESSION_COOKIE, { path: '/' });
-  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', async (req, res, next) => {
+  try {
+    const cookies = parseCookies(req.headers.cookie);
+    const token = cookies[SESSION_COOKIE];
+    if (token) {
+      await execute('DELETE FROM sessions WHERE token = ?', [token]);
+    }
+    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Admin User Management endpoints
-app.get('/api/users', requireAdmin, async (_req, res) => {
-  const users = db
-    .prepare('SELECT id, email, name, role, createdAt FROM users ORDER BY createdAt ASC')
-    .all();
-  res.json(users);
+app.get('/api/users', requireAdmin, async (_req, res, next) => {
+  try {
+    const users = await queryAll(
+      'SELECT id, email, name, role, createdAt FROM users ORDER BY createdAt ASC'
+    );
+    res.json(users);
+  } catch (err) {
+    next(err);
+  }
 });
 
-app.post('/api/users', requireAdmin, async (req, res) => {
-  const { name, email, password, role = 'learner' } = req.body || {};
-  if (!name || !String(name).trim()) {
-    return res.status(400).json({ error: 'Name is required.' });
-  }
-  if (!email || !String(email).trim()) {
-    return res.status(400).json({ error: 'Email is required.' });
-  }
-  if (!password || String(password).length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
-  }
-  const safeRole = role === 'admin' ? 'admin' : 'learner';
-  const normalizedEmail = String(email).trim().toLowerCase();
-
-  const existing = await execute('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
-  if (existing) {
-    return res.status(409).json({ error: 'A user with this email already exists.' });
-  }
-
-  const userId = makeId('user');
-  const now = new Date().toISOString();
-  await execute(
-    'INSERT INTO users (id, email, name, passwordHash, role, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
-    [userId, normalizedEmail, String(name).trim(), hashPassword(String(password)), safeRole, now]
-  );
-
-  const created = await queryGet(
-    'SELECT id, email, name, role, createdAt FROM users WHERE id = ?',
-    [userId]
-  );
-  res.status(201).json(created);
-});
-
-app.patch('/api/users/:userId', requireAdmin, async (req, res) => {
-  const existing = await execute('SELECT id, email, name, role FROM users WHERE id = ?', [req.params.userId]);
-  if (!existing) {
-    return res.status(404).json({ error: 'User not found.' });
-  }
-
-  const { name, role, password } = req.body || {};
-  const nextName = typeof name === 'string' && name.trim() ? name.trim() : existing.name;
-  const nextRole = role === 'admin' || role === 'learner' ? role : existing.role;
-
-  if (existing.id === req.user.id && nextRole !== 'admin') {
-    return res.status(400).json({ error: 'You cannot remove your own admin role.' });
-  }
-
-  await queryGet('UPDATE users SET name = ?, role = ? WHERE id = ?', [nextName, nextRole, existing.id]);
-
-  if (typeof password === 'string' && password.length > 0) {
-    if (password.length < 6) {
+app.post('/api/users', requireAdmin, async (req, res, next) => {
+  try {
+    const { name, email, password, role = 'learner' } = req.body || {};
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Name is required.' });
+    }
+    if (!email || !String(email).trim()) {
+      return res.status(400).json({ error: 'Email is required.' });
+    }
+    if (!password || String(password).length < 6) {
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
-    await execute('UPDATE users SET passwordHash = ? WHERE id = ?', [hashPassword(password), existing.id]);
-  }
+    const safeRole = role === 'admin' ? 'admin' : 'learner';
+    const normalizedEmail = String(email).trim().toLowerCase();
 
-  const updated = db
-    .prepare('SELECT id, email, name, role, createdAt FROM users WHERE id = ?')
-    .get(existing.id);
-  res.json(updated);
+    const existing = await queryGet('SELECT id FROM users WHERE LOWER(email) = ?', [normalizedEmail]);
+    if (existing) {
+      return res.status(409).json({ error: 'A user with this email already exists.' });
+    }
+
+    const userId = makeId('user');
+    const now = new Date().toISOString();
+    await execute(
+      'INSERT INTO users (id, email, name, passwordHash, role, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
+      [userId, normalizedEmail, String(name).trim(), hashPassword(String(password)), safeRole, now]
+    );
+
+    const created = await queryGet(
+      'SELECT id, email, name, role, createdAt FROM users WHERE id = ?',
+      [userId]
+    );
+    res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
 });
 
-app.delete('/api/users/:userId', requireAdmin, async (req, res) => {
-  if (req.params.userId === req.user.id) {
-    return res.status(400).json({ error: 'You cannot delete your own account.' });
-  }
-  const info = await execute('DELETE FROM users WHERE id = ?', [req.params.userId]);
-  if (info.changes === 0) {
-    return res.status(404).json({ error: 'User not found.' });
-  }
-  res.json({ ok: true });
-});
+app.patch('/api/users/:userId', requireAdmin, async (req, res, next) => {
+  try {
+    const existing = await queryGet('SELECT id, email, name, role FROM users WHERE id = ?', [
+      req.params.userId
+    ]);
+    if (!existing) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
 
-app.get('/api/courses', requireAuth, async (req, res) => {
-  const rows = db
-    .prepare('SELECT * FROM courses ORDER BY sortOrder ASC, createdAt DESC')
-    .all();
+    const { name, role, password } = req.body || {};
+    const nextName = typeof name === 'string' && name.trim() ? name.trim() : existing.name;
+    const nextRole = role === 'admin' || role === 'learner' ? role : existing.role;
 
-  const summaries = await Promise.all(rows.map(async (course) => {
-    const payload = await buildCoursePayload(course, req.user.id);
-    return {
-      id: payload.id,
-      title: payload.title,
-      subtitle: payload.subtitle,
-      description: payload.description,
-      category: payload.category,
-      coverImage: payload.coverImage,
-      sortOrder: payload.sortOrder,
-      createdAt: payload.createdAt,
-      updatedAt: payload.updatedAt,
-      stats: payload.stats
-    };
-  }));
+    if (existing.id === req.user.id && nextRole !== 'admin') {
+      return res.status(400).json({ error: 'You cannot remove your own admin role.' });
+    }
 
-  res.json(summaries);
-});
+    await execute('UPDATE users SET name = ?, role = ? WHERE id = ?', [
+      nextName,
+      nextRole,
+      existing.id
+    ]);
 
-app.post('/api/courses', requireAdmin, async (req, res) => {
-  const { title, subtitle = '', description = '', category = 'General', coverImage = '' } = req.body || {};
-  if (!title || typeof title !== 'string' || !title.trim()) {
-    return res.status(400).json({ error: 'Course title is required.' });
-  }
-
-  const now = new Date().toISOString();
-  const courseId = makeId('course');
-  const maxOrder = await execute('SELECT COALESCE(MAX(sortOrder), -1) AS m FROM courses');
-  const sortOrder = Number(maxOrder?.m ?? -1) + 1;
-
-  await execute(`
-    INSERT INTO courses (id, title, subtitle, description, category, coverImage, sortOrder, createdAt, updatedAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `, [
-    courseId,
-    title.trim(),
-    String(subtitle).trim(),
-    String(description).trim(),
-    String(category).trim() || 'General',
-    String(coverImage).trim(),
-    sortOrder,
-    now,
-    now
-  ]);
-
-  // Create a welcoming starter module so the new course opens cleanly
-  const moduleId = makeId('mod');
-  await execute(`
-    INSERT INTO modules (id, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `, [
-    moduleId,
-    courseId,
-    'Introduction',
-    '',
-    JSON.stringify([
-      {
-        id: makeId('blk'),
-        type: 'callout',
-        variant: 'info',
-        title: 'Introduction:',
-        markdown: `### Welcome to ${title.trim()}\n\nClick **Edit Course** in the top bar to add modules, nested lessons, images, videos, file downloads, or switch directly to Markdown mode.`
+    if (typeof password === 'string' && password.length > 0) {
+      if (password.length < 6) {
+        return res.status(400).json({ error: 'Password must be at least 6 characters.' });
       }
-    ]),
-    0,
-    now,
-    now
-  ]);
+      await execute('UPDATE users SET passwordHash = ? WHERE id = ?', [
+        hashPassword(password),
+        existing.id
+      ]);
+    }
 
-  const created = await queryGet('SELECT * FROM courses WHERE id = ?', [courseId]);
-  res.status(201).json(await buildCoursePayload(created));
+    const updated = await queryGet(
+      'SELECT id, email, name, role, createdAt FROM users WHERE id = ?',
+      [existing.id]
+    );
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
 });
 
-app.get('/api/courses/:courseId', requireAuth, async (req, res) => {
-  const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
-  if (!course) {
-    return res.status(404).json({ error: 'Course not found' });
+app.delete('/api/users/:userId', requireAdmin, async (req, res, next) => {
+  try {
+    if (req.params.userId === req.user.id) {
+      return res.status(400).json({ error: 'You cannot delete your own account.' });
+    }
+    const info = await execute('DELETE FROM users WHERE id = ?', [req.params.userId]);
+    if (info.changes === 0) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
   }
-  res.json(await buildCoursePayload(course, req.user.id));
 });
 
-app.patch('/api/courses/:courseId', requireAdmin, async (req, res) => {
-  const existing = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
-  if (!existing) {
-    return res.status(404).json({ error: 'Course not found' });
+// Courses endpoints
+app.get('/api/courses', requireAuth, async (req, res, next) => {
+  try {
+    const rows = await queryAll('SELECT * FROM courses ORDER BY sortOrder ASC, createdAt DESC');
+    const summaries = await Promise.all(
+      rows.map(async (course) => {
+        const payload = await buildCoursePayload(course, req.user.id);
+        return {
+          id: payload.id,
+          title: payload.title,
+          subtitle: payload.subtitle,
+          description: payload.description,
+          category: payload.category,
+          coverImage: payload.coverImage,
+          sortOrder: payload.sortOrder,
+          createdAt: payload.createdAt,
+          updatedAt: payload.updatedAt,
+          stats: payload.stats
+        };
+      })
+    );
+    res.json(summaries);
+  } catch (err) {
+    next(err);
   }
-
-  const body = req.body || {};
-  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : existing.title;
-  const subtitle = typeof body.subtitle === 'string' ? body.subtitle.trim() : existing.subtitle;
-  const description = typeof body.description === 'string' ? body.description.trim() : existing.description;
-  const category = typeof body.category === 'string' && body.category.trim() ? body.category.trim() : existing.category;
-  const coverImage = typeof body.coverImage === 'string' ? body.coverImage.trim() : existing.coverImage;
-  const now = new Date().toISOString();
-
-  await queryGet(`
-    UPDATE courses
-    SET title = ?, subtitle = ?, description = ?, category = ?, coverImage = ?, updatedAt = ?
-    WHERE id = ?
-  `, [title, subtitle, description, category, coverImage, now, existing.id]);
-
-  const updated = await execute('SELECT * FROM courses WHERE id = ?', [existing.id]);
-  res.json(await buildCoursePayload(updated));
 });
 
-app.delete('/api/courses/:courseId', requireAdmin, async (req, res) => {
-  const info = await queryGet('DELETE FROM courses WHERE id = ?', [req.params.courseId]);
-  if (info.changes === 0) {
-    return res.status(404).json({ error: 'Course not found' });
+app.post('/api/courses', requireAdmin, async (req, res, next) => {
+  try {
+    const {
+      title,
+      subtitle = '',
+      description = '',
+      category = 'General',
+      coverImage = ''
+    } = req.body || {};
+    if (!title || typeof title !== 'string' || !title.trim()) {
+      return res.status(400).json({ error: 'Course title is required.' });
+    }
+
+    const now = new Date().toISOString();
+    const courseId = makeId('course');
+    const maxOrder = await queryGet('SELECT COALESCE(MAX(sortOrder), -1) AS m FROM courses');
+    const sortOrder = Number(maxOrder?.m ?? -1) + 1;
+
+    await execute(
+      `
+      INSERT INTO courses (id, title, subtitle, description, category, coverImage, sortOrder, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+      [
+        courseId,
+        title.trim(),
+        String(subtitle).trim(),
+        String(description).trim(),
+        String(category).trim() || 'General',
+        String(coverImage).trim(),
+        sortOrder,
+        now,
+        now
+      ]
+    );
+
+    const moduleId = makeId('mod');
+    await execute(
+      `
+      INSERT INTO modules (id, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+      [
+        moduleId,
+        courseId,
+        'Introduction',
+        '',
+        JSON.stringify([
+          {
+            id: makeId('blk'),
+            type: 'callout',
+            variant: 'info',
+            title: 'Introduction:',
+            markdown: `### Welcome to ${title.trim()}\n\nClick **Edit Course** in the top bar to add modules, nested lessons, images, videos, file downloads, or switch directly to Markdown mode.`
+          }
+        ]),
+        0,
+        now,
+        now
+      ]
+    );
+
+    const created = await queryGet('SELECT * FROM courses WHERE id = ?', [courseId]);
+    res.status(201).json(await buildCoursePayload(created, req.user.id));
+  } catch (err) {
+    next(err);
   }
-  res.json({ ok: true });
 });
 
-// Create Module
-app.post('/api/courses/:courseId/modules', requireAdmin, async (req, res) => {
-  const course = await execute('SELECT id FROM courses WHERE id = ?', [req.params.courseId]);
-  if (!course) {
-    return res.status(404).json({ error: 'Course not found' });
+app.get('/api/courses/:courseId', requireAuth, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    res.json(await buildCoursePayload(course, req.user.id));
+  } catch (err) {
+    next(err);
   }
-
-  const { title = 'New Module', bannerImage = '', blocks = [] } = req.body || {};
-  const now = new Date().toISOString();
-  const moduleId = makeId('mod');
-  const maxOrder = db
-    .prepare('SELECT COALESCE(MAX(sortOrder), -1) AS m FROM modules WHERE courseId = ?')
-    .get(course.id);
-  const sortOrder = Number(maxOrder?.m ?? -1) + 1;
-
-  const initialBlocks = Array.isArray(blocks) && blocks.length > 0
-    ? blocks
-    : [
-        {
-          id: makeId('blk'),
-          type: 'text',
-          markdown: `Write content for **${String(title).trim() || 'New Module'}** using Visual Blocks or Markdown.`
-        }
-      ];
-
-  await queryGet(`
-    INSERT INTO modules (id, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `, [
-    moduleId,
-    course.id,
-    String(title).trim() || 'New Module',
-    String(bannerImage).trim(),
-    JSON.stringify(initialBlocks),
-    sortOrder,
-    now,
-    now
-  ]);
-
-  await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, course.id]);
-  const updatedCourse = await execute('SELECT * FROM courses WHERE id = ?', [course.id]);
-  res.status(201).json({ createdModuleId: moduleId, course: await buildCoursePayload(updatedCourse) });
 });
 
-// Update Module
-app.patch('/api/modules/:moduleId', requireAdmin, async (req, res) => {
-  const mod = await queryGet('SELECT * FROM modules WHERE id = ?', [req.params.moduleId]);
-  if (!mod) {
-    return res.status(404).json({ error: 'Module not found' });
+app.patch('/api/courses/:courseId', requireAdmin, async (req, res, next) => {
+  try {
+    const existing = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!existing) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+
+    const body = req.body || {};
+    const title =
+      typeof body.title === 'string' && body.title.trim() ? body.title.trim() : existing.title;
+    const subtitle =
+      typeof body.subtitle === 'string' ? body.subtitle.trim() : existing.subtitle;
+    const description =
+      typeof body.description === 'string' ? body.description.trim() : existing.description;
+    const category =
+      typeof body.category === 'string' && body.category.trim()
+        ? body.category.trim()
+        : existing.category;
+    const coverImage =
+      typeof body.coverImage === 'string' ? body.coverImage.trim() : existing.coverImage;
+    const now = new Date().toISOString();
+
+    await execute(
+      `
+      UPDATE courses
+      SET title = ?, subtitle = ?, description = ?, category = ?, coverImage = ?, updatedAt = ?
+      WHERE id = ?
+    `,
+      [title, subtitle, description, category, coverImage, now, existing.id]
+    );
+
+    const updated = await queryGet('SELECT * FROM courses WHERE id = ?', [existing.id]);
+    res.json(await buildCoursePayload(updated, req.user.id));
+  } catch (err) {
+    next(err);
   }
-
-  const body = req.body || {};
-  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : mod.title;
-  const bannerImage = typeof body.bannerImage === 'string' ? body.bannerImage.trim() : mod.bannerImage;
-  const blocksJson = Array.isArray(body.blocks) ? JSON.stringify(body.blocks) : mod.blocksJson;
-  const sortOrder = typeof body.sortOrder === 'number' ? body.sortOrder : mod.sortOrder;
-  const now = new Date().toISOString();
-
-  await queryGet(`
-    UPDATE modules
-    SET title = ?, bannerImage = ?, blocksJson = ?, sortOrder = ?, updatedAt = ?
-    WHERE id = ?
-  `, [title, bannerImage, blocksJson, sortOrder, now, mod.id]);
-
-  await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, mod.courseId]);
-  const updatedCourse = await execute('SELECT * FROM courses WHERE id = ?', [mod.courseId]);
-  res.json(await buildCoursePayload(updatedCourse));
 });
 
-// Delete Module
-app.delete('/api/modules/:moduleId', requireAdmin, async (req, res) => {
-  const mod = await queryGet('SELECT * FROM modules WHERE id = ?', [req.params.moduleId]);
-  if (!mod) {
-    return res.status(404).json({ error: 'Module not found' });
+app.delete('/api/courses/:courseId', requireAdmin, async (req, res, next) => {
+  try {
+    const info = await execute('DELETE FROM courses WHERE id = ?', [req.params.courseId]);
+    if (info.changes === 0) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
   }
-
-  const now = new Date().toISOString();
-  await queryGet('DELETE FROM modules WHERE id = ?', [mod.id]);
-  await execute('DELETE FROM progress WHERE courseId = ? AND itemKey = ?', [mod.courseId, `module:${mod.id}`]);
-  await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, mod.courseId]);
-  const updatedCourse = await execute('SELECT * FROM courses WHERE id = ?', [mod.courseId]);
-  res.json(await buildCoursePayload(updatedCourse));
 });
 
-// Reorder Modules
-app.put('/api/courses/:courseId/modules/reorder', requireAdmin, async (req, res) => {
-  const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
-  if (!course) {
-    return res.status(404).json({ error: 'Course not found' });
+// Modules endpoints
+app.post('/api/courses/:courseId/modules', requireAdmin, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT id FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+
+    const { title = 'New Module', bannerImage = '', blocks = [] } = req.body || {};
+    const now = new Date().toISOString();
+    const moduleId = makeId('mod');
+    const maxOrder = await queryGet(
+      'SELECT COALESCE(MAX(sortOrder), -1) AS m FROM modules WHERE courseId = ?',
+      [course.id]
+    );
+    const sortOrder = Number(maxOrder?.m ?? -1) + 1;
+
+    const initialBlocks =
+      Array.isArray(blocks) && blocks.length > 0
+        ? blocks
+        : [
+            {
+              id: makeId('blk'),
+              type: 'text',
+              markdown: `Write content for **${String(title).trim() || 'New Module'}** using Visual Blocks or Markdown.`
+            }
+          ];
+
+    await execute(
+      `
+      INSERT INTO modules (id, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+      [
+        moduleId,
+        course.id,
+        String(title).trim() || 'New Module',
+        String(bannerImage).trim(),
+        JSON.stringify(initialBlocks),
+        sortOrder,
+        now,
+        now
+      ]
+    );
+
+    await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, course.id]);
+    const updatedCourse = await queryGet('SELECT * FROM courses WHERE id = ?', [course.id]);
+    res.status(201).json({
+      createdModuleId: moduleId,
+      course: await buildCoursePayload(updatedCourse, req.user.id)
+    });
+  } catch (err) {
+    next(err);
   }
-  const orderedIds = Array.isArray(req.body?.orderedIds) ? req.body.orderedIds : [];
-  const stmt = await queryGet('UPDATE modules SET sortOrder = ? WHERE id = ? AND courseId = ?');
-  orderedIds.forEach((id, idx) => {
-    stmt.run(idx, id, course.id);
-  });
-  const now = new Date().toISOString();
-  db.prepare('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, course.id]);
-  const updatedCourse = await execute('SELECT * FROM courses WHERE id = ?', [course.id]);
-  res.json(await buildCoursePayload(updatedCourse));
 });
 
-// Create Sub-Lesson inside Module
-app.post('/api/modules/:moduleId/lessons', requireAdmin, async (req, res) => {
-  const mod = await queryGet('SELECT * FROM modules WHERE id = ?', [req.params.moduleId]);
-  if (!mod) {
-    return res.status(404).json({ error: 'Module not found' });
+app.patch('/api/modules/:moduleId', requireAdmin, async (req, res, next) => {
+  try {
+    const mod = await queryGet('SELECT * FROM modules WHERE id = ?', [req.params.moduleId]);
+    if (!mod) {
+      return res.status(404).json({ error: 'Module not found' });
+    }
+
+    const body = req.body || {};
+    const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : mod.title;
+    const bannerImage =
+      typeof body.bannerImage === 'string' ? body.bannerImage.trim() : mod.bannerImage;
+    const blocksJson = Array.isArray(body.blocks) ? JSON.stringify(body.blocks) : mod.blocksJson;
+    const sortOrder = typeof body.sortOrder === 'number' ? body.sortOrder : Number(mod.sortOrder);
+    const now = new Date().toISOString();
+
+    await execute(
+      `
+      UPDATE modules
+      SET title = ?, bannerImage = ?, blocksJson = ?, sortOrder = ?, updatedAt = ?
+      WHERE id = ?
+    `,
+      [title, bannerImage, blocksJson, sortOrder, now, mod.id]
+    );
+
+    await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, mod.courseId]);
+    const updatedCourse = await queryGet('SELECT * FROM courses WHERE id = ?', [mod.courseId]);
+    res.json(await buildCoursePayload(updatedCourse, req.user.id));
+  } catch (err) {
+    next(err);
   }
-
-  const { title = 'New Lesson', bannerImage = '', blocks = [] } = req.body || {};
-  const now = new Date().toISOString();
-  const lessonId = makeId('les');
-  const maxOrder = db
-    .prepare('SELECT COALESCE(MAX(sortOrder), -1) AS m FROM lessons WHERE moduleId = ?')
-    .get(mod.id);
-  const sortOrder = Number(maxOrder?.m ?? -1) + 1;
-
-  const initialBlocks = Array.isArray(blocks) && blocks.length > 0
-    ? blocks
-    : [
-        {
-          id: makeId('blk'),
-          type: 'text',
-          markdown: `Start writing **${String(title).trim() || 'New Lesson'}** here.`
-        }
-      ];
-
-  await queryGet(`
-    INSERT INTO lessons (id, moduleId, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `, [
-    lessonId,
-    mod.id,
-    mod.courseId,
-    String(title).trim() || 'New Lesson',
-    String(bannerImage).trim(),
-    JSON.stringify(initialBlocks),
-    sortOrder,
-    now,
-    now
-  ]);
-
-  await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, mod.courseId]);
-  const updatedCourse = await execute('SELECT * FROM courses WHERE id = ?', [mod.courseId]);
-  res.status(201).json({ createdLessonId: lessonId, course: await buildCoursePayload(updatedCourse) });
 });
 
-// Update Sub-Lesson
-app.patch('/api/lessons/:lessonId', requireAdmin, async (req, res) => {
-  const lesson = await queryGet('SELECT * FROM lessons WHERE id = ?', [req.params.lessonId]);
-  if (!lesson) {
-    return res.status(404).json({ error: 'Lesson not found' });
+app.delete('/api/modules/:moduleId', requireAdmin, async (req, res, next) => {
+  try {
+    const mod = await queryGet('SELECT * FROM modules WHERE id = ?', [req.params.moduleId]);
+    if (!mod) {
+      return res.status(404).json({ error: 'Module not found' });
+    }
+
+    const now = new Date().toISOString();
+    await execute('DELETE FROM modules WHERE id = ?', [mod.id]);
+    await execute('DELETE FROM progress WHERE courseId = ? AND itemKey = ?', [
+      mod.courseId,
+      `module:${mod.id}`
+    ]);
+    await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, mod.courseId]);
+    const updatedCourse = await queryGet('SELECT * FROM courses WHERE id = ?', [mod.courseId]);
+    res.json(await buildCoursePayload(updatedCourse, req.user.id));
+  } catch (err) {
+    next(err);
   }
-
-  const body = req.body || {};
-  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : lesson.title;
-  const bannerImage = typeof body.bannerImage === 'string' ? body.bannerImage.trim() : lesson.bannerImage;
-  const blocksJson = Array.isArray(body.blocks) ? JSON.stringify(body.blocks) : lesson.blocksJson;
-  const sortOrder = typeof body.sortOrder === 'number' ? body.sortOrder : lesson.sortOrder;
-  const now = new Date().toISOString();
-
-  await queryGet(`
-    UPDATE lessons
-    SET title = ?, bannerImage = ?, blocksJson = ?, sortOrder = ?, updatedAt = ?
-    WHERE id = ?
-  `, [title, bannerImage, blocksJson, sortOrder, now, lesson.id]);
-
-  await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, lesson.courseId]);
-  const updatedCourse = await execute('SELECT * FROM courses WHERE id = ?', [lesson.courseId]);
-  res.json(await buildCoursePayload(updatedCourse));
 });
 
-// Delete Sub-Lesson
-app.delete('/api/lessons/:lessonId', requireAdmin, async (req, res) => {
-  const lesson = await queryGet('SELECT * FROM lessons WHERE id = ?', [req.params.lessonId]);
-  if (!lesson) {
-    return res.status(404).json({ error: 'Lesson not found' });
+app.put('/api/courses/:courseId/modules/reorder', requireAdmin, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    const orderedIds = Array.isArray(req.body?.orderedIds) ? req.body.orderedIds : [];
+    for (const [idx, id] of orderedIds.entries()) {
+      await execute('UPDATE modules SET sortOrder = ? WHERE id = ? AND courseId = ?', [
+        idx,
+        id,
+        course.id
+      ]);
+    }
+    const now = new Date().toISOString();
+    await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, course.id]);
+    const updatedCourse = await queryGet('SELECT * FROM courses WHERE id = ?', [course.id]);
+    res.json(await buildCoursePayload(updatedCourse, req.user.id));
+  } catch (err) {
+    next(err);
   }
-
-  const now = new Date().toISOString();
-  await queryGet('DELETE FROM lessons WHERE id = ?', [lesson.id]);
-  await execute('DELETE FROM progress WHERE courseId = ? AND itemKey = ?', [lesson.courseId, `lesson:${lesson.id}`]);
-  await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, lesson.courseId]);
-  const updatedCourse = await execute('SELECT * FROM courses WHERE id = ?', [lesson.courseId]);
-  res.json(await buildCoursePayload(updatedCourse));
 });
 
-// Reorder Sub-Lessons
-app.put('/api/modules/:moduleId/lessons/reorder', requireAdmin, async (req, res) => {
-  const mod = await queryGet('SELECT * FROM modules WHERE id = ?', [req.params.moduleId]);
-  if (!mod) {
-    return res.status(404).json({ error: 'Module not found' });
+// Sub-Lessons endpoints
+app.post('/api/modules/:moduleId/lessons', requireAdmin, async (req, res, next) => {
+  try {
+    const mod = await queryGet('SELECT * FROM modules WHERE id = ?', [req.params.moduleId]);
+    if (!mod) {
+      return res.status(404).json({ error: 'Module not found' });
+    }
+
+    const { title = 'New Lesson', bannerImage = '', blocks = [] } = req.body || {};
+    const now = new Date().toISOString();
+    const lessonId = makeId('les');
+    const maxOrder = await queryGet(
+      'SELECT COALESCE(MAX(sortOrder), -1) AS m FROM lessons WHERE moduleId = ?',
+      [mod.id]
+    );
+    const sortOrder = Number(maxOrder?.m ?? -1) + 1;
+
+    const initialBlocks =
+      Array.isArray(blocks) && blocks.length > 0
+        ? blocks
+        : [
+            {
+              id: makeId('blk'),
+              type: 'text',
+              markdown: `Start writing **${String(title).trim() || 'New Lesson'}** here.`
+            }
+          ];
+
+    await execute(
+      `
+      INSERT INTO lessons (id, moduleId, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+      [
+        lessonId,
+        mod.id,
+        mod.courseId,
+        String(title).trim() || 'New Lesson',
+        String(bannerImage).trim(),
+        JSON.stringify(initialBlocks),
+        sortOrder,
+        now,
+        now
+      ]
+    );
+
+    await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, mod.courseId]);
+    const updatedCourse = await queryGet('SELECT * FROM courses WHERE id = ?', [mod.courseId]);
+    res.status(201).json({
+      createdLessonId: lessonId,
+      course: await buildCoursePayload(updatedCourse, req.user.id)
+    });
+  } catch (err) {
+    next(err);
   }
-  const orderedIds = Array.isArray(req.body?.orderedIds) ? req.body.orderedIds : [];
-  const stmt = await queryGet('UPDATE lessons SET sortOrder = ? WHERE id = ? AND moduleId = ?');
-  orderedIds.forEach((id, idx) => {
-    stmt.run(idx, id, mod.id);
-  });
-  const now = new Date().toISOString();
-  db.prepare('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, mod.courseId]);
-  const updatedCourse = await execute('SELECT * FROM courses WHERE id = ?', [mod.courseId]);
-  res.json(await buildCoursePayload(updatedCourse));
+});
+
+app.patch('/api/lessons/:lessonId', requireAdmin, async (req, res, next) => {
+  try {
+    const lesson = await queryGet('SELECT * FROM lessons WHERE id = ?', [req.params.lessonId]);
+    if (!lesson) {
+      return res.status(404).json({ error: 'Lesson not found' });
+    }
+
+    const body = req.body || {};
+    const title =
+      typeof body.title === 'string' && body.title.trim() ? body.title.trim() : lesson.title;
+    const bannerImage =
+      typeof body.bannerImage === 'string' ? body.bannerImage.trim() : lesson.bannerImage;
+    const blocksJson = Array.isArray(body.blocks) ? JSON.stringify(body.blocks) : lesson.blocksJson;
+    const sortOrder =
+      typeof body.sortOrder === 'number' ? body.sortOrder : Number(lesson.sortOrder);
+    const now = new Date().toISOString();
+
+    await execute(
+      `
+      UPDATE lessons
+      SET title = ?, bannerImage = ?, blocksJson = ?, sortOrder = ?, updatedAt = ?
+      WHERE id = ?
+    `,
+      [title, bannerImage, blocksJson, sortOrder, now, lesson.id]
+    );
+
+    await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, lesson.courseId]);
+    const updatedCourse = await queryGet('SELECT * FROM courses WHERE id = ?', [lesson.courseId]);
+    res.json(await buildCoursePayload(updatedCourse, req.user.id));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/lessons/:lessonId', requireAdmin, async (req, res, next) => {
+  try {
+    const lesson = await queryGet('SELECT * FROM lessons WHERE id = ?', [req.params.lessonId]);
+    if (!lesson) {
+      return res.status(404).json({ error: 'Lesson not found' });
+    }
+
+    const now = new Date().toISOString();
+    await execute('DELETE FROM lessons WHERE id = ?', [lesson.id]);
+    await execute('DELETE FROM progress WHERE courseId = ? AND itemKey = ?', [
+      lesson.courseId,
+      `lesson:${lesson.id}`
+    ]);
+    await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, lesson.courseId]);
+    const updatedCourse = await queryGet('SELECT * FROM courses WHERE id = ?', [lesson.courseId]);
+    res.json(await buildCoursePayload(updatedCourse, req.user.id));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/modules/:moduleId/lessons/reorder', requireAdmin, async (req, res, next) => {
+  try {
+    const mod = await queryGet('SELECT * FROM modules WHERE id = ?', [req.params.moduleId]);
+    if (!mod) {
+      return res.status(404).json({ error: 'Module not found' });
+    }
+    const orderedIds = Array.isArray(req.body?.orderedIds) ? req.body.orderedIds : [];
+    for (const [idx, id] of orderedIds.entries()) {
+      await execute('UPDATE lessons SET sortOrder = ? WHERE id = ? AND moduleId = ?', [
+        idx,
+        id,
+        mod.id
+      ]);
+    }
+    const now = new Date().toISOString();
+    await execute('UPDATE courses SET updatedAt = ? WHERE id = ?', [now, mod.courseId]);
+    const updatedCourse = await queryGet('SELECT * FROM courses WHERE id = ?', [mod.courseId]);
+    res.json(await buildCoursePayload(updatedCourse, req.user.id));
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Progress tracking
-app.put('/api/courses/:courseId/progress', requireAuth, async (req, res) => {
-  const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
-  if (!course) {
-    return res.status(404).json({ error: 'Course not found' });
+app.put('/api/courses/:courseId/progress', requireAuth, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    const { itemKey, visited, completed } = req.body || {};
+    if (!itemKey || typeof itemKey !== 'string') {
+      return res.status(400).json({ error: 'itemKey is required' });
+    }
+
+    const existing = await queryGet(
+      'SELECT visited, completed FROM progress WHERE userId = ? AND courseId = ? AND itemKey = ?',
+      [req.user.id, course.id, itemKey]
+    );
+
+    const nextVisited =
+      typeof visited === 'boolean' ? (visited ? 1 : 0) : Number(existing?.visited ?? 1);
+    const nextCompleted =
+      typeof completed === 'boolean' ? (completed ? 1 : 0) : Number(existing?.completed ?? 0);
+    const now = new Date().toISOString();
+
+    await execute(
+      `
+      INSERT INTO progress (userId, courseId, itemKey, visited, completed, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(userId, courseId, itemKey) DO UPDATE SET
+        visited = excluded.visited,
+        completed = excluded.completed,
+        updatedAt = excluded.updatedAt
+    `,
+      [req.user.id, course.id, itemKey, nextVisited, nextCompleted, now]
+    );
+
+    res.json(await buildCoursePayload(course, req.user.id));
+  } catch (err) {
+    next(err);
   }
-  const { itemKey, visited, completed } = req.body || {};
-  if (!itemKey || typeof itemKey !== 'string') {
-    return res.status(400).json({ error: 'itemKey is required' });
-  }
-
-  const existing = db
-    .prepare('SELECT visited, completed FROM progress WHERE userId = ? AND courseId = ? AND itemKey = ?')
-    .get(req.user.id, course.id, itemKey);
-
-  const nextVisited = typeof visited === 'boolean' ? (visited ? 1 : 0) : (existing?.visited ?? 1);
-  const nextCompleted = typeof completed === 'boolean' ? (completed ? 1 : 0) : (existing?.completed ?? 0);
-  const now = new Date().toISOString();
-
-  await queryGet(`
-    INSERT INTO progress (userId, courseId, itemKey, visited, completed, updatedAt)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(userId, courseId, itemKey) DO UPDATE SET
-      visited = excluded.visited,
-      completed = excluded.completed,
-      updatedAt = excluded.updatedAt
-  `, [req.user.id, course.id, itemKey, nextVisited, nextCompleted, now]);
-
-  res.json(await buildCoursePayload(course, req.user.id));
 });
 
-app.post('/api/courses/:courseId/progress/reset', requireAuth, async (req, res) => {
-  const course = await execute('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
-  if (!course) {
-    return res.status(404).json({ error: 'Course not found' });
+app.post('/api/courses/:courseId/progress/reset', requireAuth, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT * FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    await execute('DELETE FROM progress WHERE userId = ? AND courseId = ?', [
+      req.user.id,
+      course.id
+    ]);
+    res.json(await buildCoursePayload(course, req.user.id));
+  } catch (err) {
+    next(err);
   }
-  db.prepare('DELETE FROM progress WHERE userId = ? AND courseId = ?', [req.user.id, course.id]);
-  res.json(await buildCoursePayload(course, req.user.id));
 });
 
 // File upload endpoint (Images, Videos, Downloadable Files)
-app.post('/api/upload', requireAdmin, upload.single('file'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'No file uploaded' });
+app.post('/api/upload', requireAdmin, upload.single('file'), async (req, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+    if (useCloudinary) {
+      const uploaded = await new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          { resource_type: 'auto', folder: 'course-studio', use_filename: true },
+          (err, result) => (err ? reject(err) : resolve(result))
+        );
+        stream.end(req.file.buffer);
+      });
+      return res.status(201).json({
+        url: uploaded.secure_url,
+        fileName: req.file.originalname,
+        fileSize: req.file.size,
+        mimeType: req.file.mimetype
+      });
+    }
+    res.status(201).json({
+      url: `/uploads/${req.file.filename}`,
+      fileName: req.file.originalname,
+      fileSize: req.file.size,
+      mimeType: req.file.mimetype
+    });
+  } catch (err) {
+    next(err);
   }
-  res.status(201).json({
-    url: `/uploads/${req.file.filename}`,
-    fileName: req.file.originalname,
-    fileSize: req.file.size,
-    mimeType: req.file.mimetype
-  });
+});
+
+// Error handler
+app.use((err, _req, res, _next) => {
+  console.error('API error:', err);
+  res.status(500).json({ error: err instanceof Error ? err.message : 'Internal server error' });
 });
 
 // Serve built frontend in production
