@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { createClient } from '@libsql/client';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -11,11 +12,54 @@ const uploadsDir = path.join(dataDir, 'uploads');
 
 fs.mkdirSync(uploadsDir, { recursive: true });
 
-const dbPath = path.join(dataDir, 'courses.db');
-export const db = new DatabaseSync(dbPath);
+const useTurso = Boolean(process.env.TURSO_DATABASE_URL);
+let tursoClient = null;
+let localDb = null;
 
-db.exec('PRAGMA foreign_keys = ON;');
-db.exec('PRAGMA journal_mode = WAL;');
+if (useTurso) {
+  tursoClient = createClient({
+    url: process.env.TURSO_DATABASE_URL,
+    authToken: process.env.TURSO_AUTH_TOKEN
+  });
+} else {
+  const dbPath = path.join(dataDir, 'courses.db');
+  localDb = new DatabaseSync(dbPath);
+  localDb.exec('PRAGMA foreign_keys = ON;');
+  localDb.exec('PRAGMA journal_mode = WAL;');
+}
+
+export async function queryAll(sql, params = []) {
+  if (useTurso) {
+    const res = await tursoClient.execute({ sql, args: params });
+    return res.rows;
+  }
+  return localDb.prepare(sql).all(...params);
+}
+
+export async function queryGet(sql, params = []) {
+  if (useTurso) {
+    const res = await tursoClient.execute({ sql, args: params });
+    return res.rows[0] || undefined;
+  }
+  return localDb.prepare(sql).get(...params);
+}
+
+export async function execute(sql, params = []) {
+  if (useTurso) {
+    const res = await tursoClient.execute({ sql, args: params });
+    return { changes: Number(res.rowsAffected || 0) };
+  }
+  const info = localDb.prepare(sql).run(...params);
+  return { changes: Number(info.changes || 0) };
+}
+
+export async function execSql(sql) {
+  if (useTurso) {
+    await tursoClient.executeMultiple(sql);
+    return;
+  }
+  localDb.exec(sql);
+}
 
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -32,118 +76,33 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(keyBuf, derivedBuf);
 }
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    email TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    passwordHash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'learner' CHECK (role IN ('admin', 'learner')),
-    createdAt TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS sessions (
-    token TEXT PRIMARY KEY,
-    userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    expiresAt TEXT NOT NULL,
-    createdAt TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS courses (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    subtitle TEXT NOT NULL DEFAULT '',
-    description TEXT NOT NULL DEFAULT '',
-    category TEXT NOT NULL DEFAULT 'General',
-    coverImage TEXT NOT NULL DEFAULT '',
-    sortOrder INTEGER NOT NULL DEFAULT 0,
-    createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS modules (
-    id TEXT PRIMARY KEY,
-    courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    bannerImage TEXT NOT NULL DEFAULT '',
-    blocksJson TEXT NOT NULL DEFAULT '[]',
-    sortOrder INTEGER NOT NULL DEFAULT 0,
-    createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS lessons (
-    id TEXT PRIMARY KEY,
-    moduleId TEXT NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
-    courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    bannerImage TEXT NOT NULL DEFAULT '',
-    blocksJson TEXT NOT NULL DEFAULT '[]',
-    sortOrder INTEGER NOT NULL DEFAULT 0,
-    createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS progress (
-    userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-    itemKey TEXT NOT NULL,
-    visited INTEGER NOT NULL DEFAULT 0,
-    completed INTEGER NOT NULL DEFAULT 0,
-    updatedAt TEXT NOT NULL,
-    PRIMARY KEY (userId, courseId, itemKey)
-  );
-`);
-
-function seedUsersIfEmpty() {
-  const row = db.prepare('SELECT COUNT(*) AS count FROM users').get();
+async function seedUsersIfEmpty() {
+  const row = await queryGet('SELECT COUNT(*) AS count FROM users');
   if (row && Number(row.count) > 0) return;
 
   const now = new Date().toISOString();
-  const insertUser = db.prepare(`
+  const sql = `
     INSERT INTO users (id, email, name, passwordHash, role, createdAt)
     VALUES (?, ?, ?, ?, ?, ?)
-  `);
+  `;
 
-  insertUser.run(
+  await execute(sql, [
     'user-admin',
     'admin@coursestudio.local',
     'Course Admin',
     hashPassword('admin123'),
     'admin',
     now
-  );
+  ]);
 
-  insertUser.run(
+  await execute(sql, [
     'user-learner',
     'learner@coursestudio.local',
     'Sample Learner',
     hashPassword('learner123'),
     'learner',
     now
-  );
-}
-
-seedUsersIfEmpty();
-
-// Migrate legacy progress table (without userId) if it exists
-const progressCols = db.prepare('PRAGMA table_info(progress)').all();
-if (progressCols.length > 0 && !progressCols.some((c) => c.name === 'userId')) {
-  db.exec(`
-    CREATE TABLE progress_v2 (
-      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
-      itemKey TEXT NOT NULL,
-      visited INTEGER NOT NULL DEFAULT 0,
-      completed INTEGER NOT NULL DEFAULT 0,
-      updatedAt TEXT NOT NULL,
-      PRIMARY KEY (userId, courseId, itemKey)
-    );
-    INSERT INTO progress_v2 (userId, courseId, itemKey, visited, completed, updatedAt)
-    SELECT 'user-admin', courseId, itemKey, visited, completed, updatedAt FROM progress;
-    DROP TABLE progress;
-    ALTER TABLE progress_v2 RENAME TO progress;
-  `);
+  ]);
 }
 
 function ensureSeedFiles() {
@@ -189,10 +148,10 @@ Always check timing, contrast, and speaker identification.
   }
 }
 
-export function seedIfEmpty() {
+export async function seedIfEmpty() {
   ensureSeedFiles();
 
-  const row = db.prepare('SELECT COUNT(*) AS count FROM courses').get();
+  const row = await queryGet('SELECT COUNT(*) AS count FROM courses');
   if (row && Number(row.count) > 0) {
     return;
   }
@@ -201,29 +160,26 @@ export function seedIfEmpty() {
   const vttSize = fs.statSync(path.join(uploadsDir, 'sample-captions.vtt')).size;
   const checklistSize = fs.statSync(path.join(uploadsDir, 'multimedia-accessibility-checklist.md')).size;
 
-  const insertCourse = db.prepare(`
+  const insertCourseSql = `
     INSERT INTO courses (id, title, subtitle, description, category, coverImage, sortOrder, createdAt, updatedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertModule = db.prepare(`
+  `;
+  const insertModuleSql = `
     INSERT INTO modules (id, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertLesson = db.prepare(`
+  `;
+  const insertLessonSql = `
     INSERT INTO lessons (id, moduleId, courseId, title, bannerImage, blocksJson, sortOrder, createdAt, updatedAt)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertProgress = db.prepare(`
+  `;
+  const insertProgressSql = `
     INSERT INTO progress (userId, courseId, itemKey, visited, completed, updatedAt)
     VALUES (?, ?, ?, ?, ?, ?)
-  `);
+  `;
 
   // Course 1: Digital Multimedia Accessibility (matches reference UI structure)
   const c1 = 'course-multimedia-accessibility';
-  insertCourse.run(
+  await execute(insertCourseSql, [
     c1,
     'Digital Multimedia Accessibility',
     'Captions, transcripts, and inclusive audio-visual design',
@@ -233,10 +189,10 @@ export function seedIfEmpty() {
     0,
     now,
     now
-  );
+  ]);
 
   // Module 1: Table of Contents (standalone page)
-  insertModule.run(
+  await execute(insertModuleSql, [
     'mod-toc',
     c1,
     'Table of Contents',
@@ -260,10 +216,10 @@ export function seedIfEmpty() {
     0,
     now,
     now
-  );
+  ]);
 
   // Module 2: Introduction (standalone page)
-  insertModule.run(
+  await execute(insertModuleSql, [
     'mod-intro',
     c1,
     'Introduction',
@@ -287,10 +243,10 @@ export function seedIfEmpty() {
     1,
     now,
     now
-  );
+  ]);
 
   // Module 3: Multimedia Accessibility Decision Matrix (standalone page)
-  insertModule.run(
+  await execute(insertModuleSql, [
     'mod-matrix',
     c1,
     'Multimedia Accessibility Decision Matrix',
@@ -321,10 +277,10 @@ export function seedIfEmpty() {
     2,
     now,
     now
-  );
+  ]);
 
   // Module 4: Captions (expandable module WITH its own landing page matching screenshot!)
-  insertModule.run(
+  await execute(insertModuleSql, [
     'mod-captions',
     c1,
     'Captions',
@@ -348,7 +304,7 @@ export function seedIfEmpty() {
     3,
     now,
     now
-  );
+  ]);
 
   const captionLessons = [
     {
@@ -476,8 +432,8 @@ export function seedIfEmpty() {
     }
   ];
 
-  captionLessons.forEach((lesson, idx) => {
-    insertLesson.run(
+  for (const [idx, lesson] of captionLessons.entries()) {
+    await execute(insertLessonSql, [
       lesson.id,
       'mod-captions',
       c1,
@@ -487,11 +443,11 @@ export function seedIfEmpty() {
       idx,
       now,
       now
-    );
-  });
+    ]);
+  }
 
   // Module 5: Transcripts (collapsed module with nested sub-lessons)
-  insertModule.run(
+  await execute(insertModuleSql, [
     'mod-transcripts',
     c1,
     'Transcripts',
@@ -509,7 +465,7 @@ export function seedIfEmpty() {
     4,
     now,
     now
-  );
+  ]);
 
   const transcriptLessons = [
     {
@@ -538,8 +494,8 @@ export function seedIfEmpty() {
     }
   ];
 
-  transcriptLessons.forEach((lesson, idx) => {
-    insertLesson.run(
+  for (const [idx, lesson] of transcriptLessons.entries()) {
+    await execute(insertLessonSql, [
       lesson.id,
       'mod-transcripts',
       c1,
@@ -549,15 +505,15 @@ export function seedIfEmpty() {
       idx,
       now,
       now
-    );
-  });
+    ]);
+  }
 
   // Mark Table of Contents visited & completed so progress starts around ~7% (1 of 15 items) like the screenshot
-  insertProgress.run('user-admin', c1, 'module:mod-toc', 1, 1, now);
+  await execute(insertProgressSql, ['user-admin', c1, 'module:mod-toc', 1, 1, now]);
 
   // Course 2: Modern Web Typography & Layout
   const c2 = 'course-web-typography';
-  insertCourse.run(
+  await execute(insertCourseSql, [
     c2,
     'Modern Web Typography & Layout',
     'Editorial hierarchy, fluid grids, and readable interfaces',
@@ -567,9 +523,9 @@ export function seedIfEmpty() {
     1,
     now,
     now
-  );
+  ]);
 
-  insertModule.run(
+  await execute(insertModuleSql, [
     'mod-typo-foundations',
     c2,
     'Foundations of Editorial Scale',
@@ -593,9 +549,9 @@ export function seedIfEmpty() {
     0,
     now,
     now
-  );
+  ]);
 
-  insertLesson.run(
+  await execute(insertLessonSql, [
     'les-typo-1',
     'mod-typo-foundations',
     c2,
@@ -612,9 +568,9 @@ export function seedIfEmpty() {
     0,
     now,
     now
-  );
+  ]);
 
-  insertLesson.run(
+  await execute(insertLessonSql, [
     'les-typo-2',
     'mod-typo-foundations',
     c2,
@@ -638,7 +594,95 @@ export function seedIfEmpty() {
     1,
     now,
     now
-  );
+  ]);
 
-  insertProgress.run('user-admin', c2, 'module:mod-typo-foundations', 1, 1, now);
+  await execute(insertProgressSql, ['user-admin', c2, 'module:mod-typo-foundations', 1, 1, now]);
+}
+
+export async function initDb() {
+  await execSql(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      passwordHash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'learner' CHECK (role IN ('admin', 'learner')),
+      createdAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expiresAt TEXT NOT NULL,
+      createdAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS courses (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      subtitle TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'General',
+      coverImage TEXT NOT NULL DEFAULT '',
+      sortOrder INTEGER NOT NULL DEFAULT 0,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS modules (
+      id TEXT PRIMARY KEY,
+      courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      bannerImage TEXT NOT NULL DEFAULT '',
+      blocksJson TEXT NOT NULL DEFAULT '[]',
+      sortOrder INTEGER NOT NULL DEFAULT 0,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS lessons (
+      id TEXT PRIMARY KEY,
+      moduleId TEXT NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+      courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      bannerImage TEXT NOT NULL DEFAULT '',
+      blocksJson TEXT NOT NULL DEFAULT '[]',
+      sortOrder INTEGER NOT NULL DEFAULT 0,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS progress (
+      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      itemKey TEXT NOT NULL,
+      visited INTEGER NOT NULL DEFAULT 0,
+      completed INTEGER NOT NULL DEFAULT 0,
+      updatedAt TEXT NOT NULL,
+      PRIMARY KEY (userId, courseId, itemKey)
+    );
+  `);
+
+  await seedUsersIfEmpty();
+
+  const progressCols = await queryAll('PRAGMA table_info(progress)');
+  if (progressCols.length > 0 && !progressCols.some((c) => c.name === 'userId')) {
+    await execSql(`
+      CREATE TABLE progress_v2 (
+        userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        itemKey TEXT NOT NULL,
+        visited INTEGER NOT NULL DEFAULT 0,
+        completed INTEGER NOT NULL DEFAULT 0,
+        updatedAt TEXT NOT NULL,
+        PRIMARY KEY (userId, courseId, itemKey)
+      );
+      INSERT INTO progress_v2 (userId, courseId, itemKey, visited, completed, updatedAt)
+      SELECT 'user-admin', courseId, itemKey, visited, completed, updatedAt FROM progress;
+      DROP TABLE progress;
+      ALTER TABLE progress_v2 RENAME TO progress;
+    `);
+  }
+
+  await seedIfEmpty();
 }
