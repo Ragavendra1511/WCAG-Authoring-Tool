@@ -329,7 +329,7 @@ export function HomePage({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search courses by title, topic, or keyword..."
+              placeholder="Search courses by title or topic..."
               aria-label="Search courses"
             />
           </div>

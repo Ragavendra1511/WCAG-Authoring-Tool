@@ -307,6 +307,9 @@ export function CourseWorkspace({
             <ArrowLeft size={15} />
             <span>Courses</span>
           </button>
+        </div>
+
+        <div className="workspace-course-title-bar">
           <span className="topbar-divider" aria-hidden="true" />
           <span className="workspace-course-name" title={course.title}>
             {course.title}
@@ -380,6 +383,7 @@ export function CourseWorkspace({
                 type="button"
                 className="btn btn-ghost btn-sm"
                 title="Course settings"
+                aria-label="Course settings"
                 onClick={() => setCourseMetaOpen(true)}
               >
                 <Settings size={14} />
@@ -395,7 +399,17 @@ export function CourseWorkspace({
                 }}
               >
                 {editMode ? <Eye size={14} /> : <Edit3 size={14} />}
-                <span>{editMode ? 'Reader View' : 'Edit Course'}</span>
+                <span>
+                  {editMode ? (
+                    <>
+                      Reader<span className="hide-sm"> View</span>
+                    </>
+                  ) : (
+                    <>
+                      Edit<span className="hide-sm"> Course</span>
+                    </>
+                  )}
+                </span>
               </button>
             </>
           ) : null}

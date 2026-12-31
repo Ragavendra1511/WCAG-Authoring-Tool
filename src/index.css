@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg-page: #f4f6f9;
   --bg-surface: #ffffff;
   --bg-sidebar: #fafbfc;
@@ -41,6 +42,7 @@ body {
   background: var(--bg-page);
   -webkit-font-smoothing: antialiased;
   line-height: 1.55;
+  overflow-x: clip;
 }
 
 button,
@@ -528,6 +530,14 @@ a {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+.workspace-course-title-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 0;
   min-width: 0;
 }
 
@@ -535,6 +545,7 @@ a {
   width: 1px;
   height: 18px;
   background: var(--border-color);
+  flex-shrink: 0;
 }
 
 .workspace-course-name {
@@ -1553,6 +1564,9 @@ a {
 .modal-card {
   width: 100%;
   max-width: 540px;
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
   background: var(--bg-surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
@@ -1564,6 +1578,7 @@ a {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   padding: 16px 20px;
   border-bottom: 1px solid var(--border-color);
 }
@@ -1579,6 +1594,9 @@ a {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .preset-cover-row {
@@ -1753,6 +1771,7 @@ a {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .user-pill {
@@ -1769,6 +1788,10 @@ a {
 .user-pill-name {
   font-weight: 500;
   color: var(--text-primary);
+  white-space: nowrap;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .role-tag,
@@ -1959,6 +1982,9 @@ a {
   border: 1px solid var(--border-color);
   border-radius: 999px;
   font-size: 0.85rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 100%;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
@@ -1970,6 +1996,7 @@ a {
 
 .user-menu-caret {
   color: var(--text-muted);
+  flex-shrink: 0;
   transition: transform 0.15s ease;
 }
 
@@ -1982,6 +2009,7 @@ a {
   top: calc(100% + 8px);
   right: 0;
   width: 230px;
+  max-width: calc(100vw - 24px);
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -2779,4 +2807,161 @@ a {
     transform: rotate(360deg);
   }
 }
+
+/* Mobile Responsive Polish */
+@media (max-width: 680px) {
+  .home-header {
+    padding: 16px;
+  }
+
+  .home-header-inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .brand-block {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .home-title {
+    font-size: 1.25rem;
+  }
+
+  .home-subtitle {
+    font-size: 0.85rem;
+    line-height: 1.45;
+  }
+
+  .home-header-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .user-pill-name {
+    max-width: 135px;
+  }
+
+  .home-main {
+    padding: 18px 16px 48px;
+  }
+
+  .catalog-controls {
+    margin-bottom: 18px;
+    gap: 12px;
+  }
+
+  .search-box {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  .course-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .course-card-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .export-dropdown {
+    max-width: calc(100vw - 32px);
+  }
+}
+
+@media (max-width: 640px) {
+  .workspace-topbar {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 6px 8px;
+  }
+
+  .workspace-topbar-left {
+    order: 1;
+    gap: 6px;
+  }
+
+  .workspace-topbar-right {
+    order: 2;
+    margin-left: auto;
+    gap: 4px;
+  }
+
+  .workspace-topbar-right .btn-sm {
+    padding: 6px 9px;
+    font-size: 0.8rem;
+  }
+
+  .workspace-course-title-bar {
+    order: 3;
+    flex: 1 0 100%;
+    border-top: 1px solid var(--border-color);
+    padding-top: 7px;
+  }
+
+  .workspace-course-title-bar .topbar-divider {
+    display: none;
+  }
+
+  .workspace-course-name {
+    font-size: 0.85rem;
+  }
+
+  .sidebar-backdrop {
+    inset: 0;
+    z-index: 40;
+  }
+
+  .course-sidebar {
+    top: 0;
+    z-index: 45;
+    width: 86vw;
+    max-width: 320px;
+  }
+
+  .reader-container {
+    padding: 14px 16px 44px;
+  }
+
+  .reader-pagination-bar {
+    margin-bottom: 18px;
+    gap: 10px;
+  }
+
+  .lesson-hero-title {
+    font-size: 1.55rem;
+  }
+
+  .callout-card {
+    padding: 20px 14px 14px;
+  }
+
+  .editor-header-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal-card {
+    max-height: calc(100dvh - 20px);
+  }
+
+  .modal-header {
+    padding: 14px 16px;
+  }
+
+  .modal-form {
+    padding: 14px 16px;
+  }
+}
+
 
