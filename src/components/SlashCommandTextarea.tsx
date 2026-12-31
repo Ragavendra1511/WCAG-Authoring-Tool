@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckSquare,
+  Code2,
   FileCode2,
   FileDown,
   Heading1,
@@ -17,6 +18,7 @@ import {
   ListOrdered,
   Minus,
   Quote,
+  Sparkles,
   Table2,
   Video
 } from 'lucide-react';
@@ -302,6 +304,26 @@ export function SlashCommandTextarea({
         richOnly: true,
         icon: <FileDown size={15} />,
         insert: () => ':::file{src="https://" name="resource.pdf"}\n:::'
+      },
+      {
+        id: 'interactive',
+        label: 'Interactive Simulation',
+        hint: 'Dyslexia animation, vision filter, quiz, or comparison',
+        keywords: ['interactive', 'dyslexia', 'simulation', 'quiz', 'animation', 'button'],
+        richOnly: true,
+        icon: <Sparkles size={15} />,
+        insert: () =>
+          ':::interactive{preset="dyslexia"}\n{\n  "title": "Dyslexia Reading Simulation",\n  "subtitle": "Experience how shifting letters can affect reading.",\n  "body": "Clear typography and audio alternatives help make learning materials accessible.",\n  "speedMs": 140\n}\n:::'
+      },
+      {
+        id: 'widget',
+        label: 'Custom HTML/JS Widget',
+        hint: 'Sandboxed interactive buttons, CSS & JavaScript',
+        keywords: ['widget', 'html', 'javascript', 'custom', 'button', 'iframe'],
+        richOnly: true,
+        icon: <Code2 size={15} />,
+        insert: () =>
+          ':::widget{title="Interactive Button Demo"}\n<button type="button" onclick="this.nextElementSibling.textContent=\'Button clicked!\'">Click Demo</button>\n<p aria-live="polite"></p>\n:::'
       }
     ],
     []

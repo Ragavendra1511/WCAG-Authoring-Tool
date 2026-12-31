@@ -3049,4 +3049,378 @@ a {
   }
 }
 
+/* Interactive Simulations & Sandboxed Widget Blocks */
+.interactive-card {
+  background: #ffffff;
+  border: 1px solid #d3dbe5;
+  border-radius: 12px;
+  padding: 20px 22px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.interactive-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.interactive-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--accent-blue);
+  background: var(--accent-blue-soft);
+  border: 1px solid #d2e2ff;
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+.interactive-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.interactive-subtitle,
+.interactive-motion-hint {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.interactive-motion-hint {
+  font-size: 0.8rem;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+}
+
+.dyslexia-stage {
+  border: 1px solid #e2e8f0;
+  background: #fafcff;
+  border-radius: var(--radius-md);
+  padding: 20px 22px;
+}
+
+.dyslexia-stage-title {
+  margin: 0 0 8px;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  color: #164e8c;
+  text-align: center;
+}
+
+.dyslexia-stage-subtitle {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+  font-weight: 500;
+  color: #1e40af;
+}
+
+.dyslexia-stage-body {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.7;
+  color: var(--text-primary);
+}
+
+.vision-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vision-mode-note {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.vision-preview-stage {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vision-preview-image {
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  align-self: flex-start;
+}
+
+.vision-sample-ui h4 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.vision-sample-ui p {
+  margin: 0 0 12px;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.vision-status-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vision-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.vision-chip.success {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.vision-chip.error {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.vision-chip.warning {
+  background: #d97706;
+  color: #ffffff;
+}
+
+.comparison-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.comparison-grid.split {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.comparison-grid.single {
+  grid-template-columns: 1fr;
+}
+
+.comparison-panel {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.comparison-panel.before {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.comparison-panel.after {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.comparison-panel-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.comparison-panel.before .comparison-panel-label {
+  color: #991b1b;
+}
+
+.comparison-panel.after .comparison-panel-label {
+  color: #166534;
+}
+
+.comparison-code {
+  margin: 0;
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+}
+
+.comparison-explanation {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+}
+
+.quiz-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.quiz-question {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 10px;
+  padding: 0;
+}
+
+.quiz-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quiz-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: #fafbfc;
+  cursor: pointer;
+  font-size: 0.92rem;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.quiz-option:hover {
+  border-color: var(--border-strong);
+  background: #f1f5f9;
+}
+
+.quiz-option.selected {
+  border-color: var(--accent-blue);
+  background: var(--accent-blue-soft);
+}
+
+.quiz-option.correct {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+
+.quiz-option.incorrect {
+  border-color: #dc2626;
+  background: #fef2f2;
+}
+
+.quiz-option input {
+  margin-top: 3px;
+}
+
+.quiz-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quiz-feedback {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+}
+
+.quiz-feedback p {
+  margin: 4px 0 0;
+}
+
+.quiz-feedback.correct {
+  background: #ecf7ef;
+  color: #166534;
+  border: 1px solid #b7dfc3;
+}
+
+.quiz-feedback.incorrect {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+.widget-frame-wrap {
+  border: 1px solid #d3dbe5;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.widget-frame-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.widget-sandbox-iframe {
+  width: 100%;
+  border: 0;
+  display: block;
+  background: #ffffff;
+}
+
+.interactive-editor-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.interactive-editor-preview {
+  padding-top: 6px;
+}
+
+.quiz-editor-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quiz-editor-option-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 680px) {
+  .comparison-grid.split {
+    grid-template-columns: 1fr;
+  }
+
+  .interactive-card {
+    padding: 16px;
+  }
+
+  .dyslexia-stage {
+    padding: 16px;
+  }
+}
+
+
 

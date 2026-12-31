@@ -13,6 +13,7 @@ import {
   Layers,
   Loader2,
   Save,
+  Sparkles,
   Trash2,
   Type,
   Upload,
@@ -21,12 +22,17 @@ import {
 import { api } from '../api';
 import type { CalloutVariant, LessonBlock } from '../types';
 import {
+  createDefaultInteractiveBlock,
+  createDefaultWidgetBlock
+} from '../utils/interactiveTemplates';
+import {
   blocksToMarkdown,
   formatFileSize,
   makeBlockId,
   markdownToBlocks
 } from '../utils/markdownBlocks';
 import { BlockRenderer } from './BlockRenderer';
+import { InteractiveBlockEditor, WidgetBlockEditor } from './InteractiveBlockEditor';
 import {
   MarkdownToolbar,
   applyMarkdownAction,
@@ -201,6 +207,12 @@ export function LessonEditor({
           fileName: '',
           description: ''
         };
+        break;
+      case 'interactive':
+        newBlock = createDefaultInteractiveBlock('dyslexia');
+        break;
+      case 'widget':
+        newBlock = createDefaultWidgetBlock('button-demo');
         break;
     }
     setBlocks((prev) => [...prev, newBlock]);
@@ -909,6 +921,20 @@ export function LessonEditor({
                     ) : null}
                   </>
                 ) : null}
+
+                {block.type === 'interactive' ? (
+                  <InteractiveBlockEditor
+                    block={block}
+                    onChange={(patch) => updateBlock(index, patch)}
+                  />
+                ) : null}
+
+                {block.type === 'widget' ? (
+                  <WidgetBlockEditor
+                    block={block}
+                    onChange={(patch) => updateBlock(index, patch)}
+                  />
+                ) : null}
               </div>
             </div>
           ))}
@@ -934,6 +960,22 @@ export function LessonEditor({
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => addBlock('file')}>
               <FileDown size={14} />
               <span>File Download</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => addBlock('interactive')}
+            >
+              <Sparkles size={14} />
+              <span>Interactive</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => addBlock('widget')}
+            >
+              <Code2 size={14} />
+              <span>Custom Widget</span>
             </button>
           </div>
         </div>

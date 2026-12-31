@@ -11,6 +11,8 @@ export interface User {
 
 export type CalloutVariant = 'info' | 'tip' | 'note' | 'warning';
 
+export type InteractivePreset = 'dyslexia' | 'vision' | 'comparison' | 'quiz';
+
 export type LessonBlock =
   | {
       id: string;
@@ -51,6 +53,33 @@ export type LessonBlock =
       fileSize?: number;
       mimeType?: string;
       description?: string;
+    }
+  | {
+      id: string;
+      type: 'interactive';
+      preset: InteractivePreset;
+      title: string;
+      subtitle?: string;
+      body?: string;
+      speedMs?: number;
+      sampleHeading?: string;
+      sampleText?: string;
+      imageUrl?: string;
+      beforeLabel?: string;
+      beforeContent?: string;
+      afterLabel?: string;
+      afterContent?: string;
+      explanation?: string;
+      question?: string;
+      options?: string[];
+      correctIndex?: number;
+    }
+  | {
+      id: string;
+      type: 'widget';
+      title: string;
+      height?: number;
+      html: string;
     };
 
 export interface LessonItem {

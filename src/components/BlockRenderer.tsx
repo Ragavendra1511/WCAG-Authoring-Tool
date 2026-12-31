@@ -13,6 +13,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { CalloutVariant, LessonBlock } from '../types';
 import { formatFileSize, getDownloadHref, parseVideoSource } from '../utils/markdownBlocks';
+import { InteractiveBlockRenderer, WidgetBlockRenderer } from './InteractiveBlockRenderer';
 
 interface BlockRendererProps {
   blocks: LessonBlock[];
@@ -214,6 +215,14 @@ export function BlockRenderer({ blocks }: BlockRendererProps) {
               </a>
             </div>
           );
+        }
+
+        if (block.type === 'interactive') {
+          return <InteractiveBlockRenderer key={block.id} block={block} />;
+        }
+
+        if (block.type === 'widget') {
+          return <WidgetBlockRenderer key={block.id} block={block} />;
         }
 
         return null;

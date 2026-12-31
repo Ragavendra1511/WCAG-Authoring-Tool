@@ -179,6 +179,8 @@ function collectUrlsFromBlocks(blocks: LessonBlock[], urls: Set<string>): void {
       urls.add(blk.url);
     } else if (blk.type === 'video' && blk.url && !isEmbeddableStreamUrl(blk.url)) {
       urls.add(blk.url);
+    } else if (blk.type === 'interactive' && blk.imageUrl) {
+      urls.add(blk.imageUrl);
     } else if (blk.type === 'text' || blk.type === 'callout') {
       for (const inlineUrl of extractInlineMarkdownUrls(blk.markdown || '')) {
         urls.add(inlineUrl);
@@ -472,6 +474,10 @@ function rewriteBlocksUrls(blocks: LessonBlock[], urlMap: Map<string, string>): 
     if (blk.type === 'image' || blk.type === 'video' || blk.type === 'file') {
       const mapped = urlMap.get(blk.url);
       return mapped ? { ...blk, url: mapped } : blk;
+    }
+    if (blk.type === 'interactive' && blk.imageUrl) {
+      const mapped = urlMap.get(blk.imageUrl);
+      return mapped ? { ...blk, imageUrl: mapped } : blk;
     }
     if (blk.type === 'text' || blk.type === 'callout') {
       return { ...blk, markdown: replaceUrlInMarkdown(blk.markdown, urlMap) };

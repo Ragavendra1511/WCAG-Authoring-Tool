@@ -312,6 +312,45 @@ function normalizeImportedBlocks(rawBlocks) {
           description: typeof blk.description === 'string' ? blk.description : undefined
         });
         break;
+      case 'interactive':
+        validBlocks.push({
+          id,
+          type: 'interactive',
+          preset: ['dyslexia', 'vision', 'comparison', 'quiz'].includes(blk.preset)
+            ? blk.preset
+            : 'dyslexia',
+          title: typeof blk.title === 'string' && blk.title.trim() ? blk.title : 'Interactive Activity',
+          subtitle: typeof blk.subtitle === 'string' ? blk.subtitle : undefined,
+          body: typeof blk.body === 'string' ? blk.body : undefined,
+          speedMs: typeof blk.speedMs === 'number' && blk.speedMs > 0 ? Math.round(blk.speedMs) : undefined,
+          sampleHeading: typeof blk.sampleHeading === 'string' ? blk.sampleHeading : undefined,
+          sampleText: typeof blk.sampleText === 'string' ? blk.sampleText : undefined,
+          imageUrl: typeof blk.imageUrl === 'string' ? blk.imageUrl : undefined,
+          beforeLabel: typeof blk.beforeLabel === 'string' ? blk.beforeLabel : undefined,
+          beforeContent: typeof blk.beforeContent === 'string' ? blk.beforeContent : undefined,
+          afterLabel: typeof blk.afterLabel === 'string' ? blk.afterLabel : undefined,
+          afterContent: typeof blk.afterContent === 'string' ? blk.afterContent : undefined,
+          explanation: typeof blk.explanation === 'string' ? blk.explanation : undefined,
+          question: typeof blk.question === 'string' ? blk.question : undefined,
+          options: Array.isArray(blk.options)
+            ? blk.options.filter((o) => typeof o === 'string')
+            : undefined,
+          correctIndex: typeof blk.correctIndex === 'number' ? blk.correctIndex : undefined
+        });
+        break;
+      case 'widget':
+        validBlocks.push({
+          id,
+          type: 'widget',
+          title:
+            typeof blk.title === 'string' && blk.title.trim()
+              ? blk.title
+              : 'Custom Interactive Widget',
+          height:
+            typeof blk.height === 'number' && blk.height > 0 ? Math.round(blk.height) : undefined,
+          html: typeof blk.html === 'string' ? blk.html : ''
+        });
+        break;
       default:
         break;
     }
