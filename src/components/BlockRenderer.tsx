@@ -10,6 +10,8 @@ import {
   Play
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import type { CalloutVariant, LessonBlock } from '../types';
 import { formatFileSize, getDownloadHref, parseVideoSource } from '../utils/markdownBlocks';
@@ -91,7 +93,9 @@ function CalloutBlock({ block }: { block: CalloutBlockData }) {
             }
           >
             <div className="markdown-body">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.markdown}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]}>
+                {block.markdown}
+              </ReactMarkdown>
             </div>
           </div>
         ) : null}
@@ -115,7 +119,9 @@ export function BlockRenderer({ blocks }: BlockRendererProps) {
         if (block.type === 'text') {
           return (
             <div key={block.id} className="block-text markdown-body">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.markdown}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]}>
+                {block.markdown}
+              </ReactMarkdown>
             </div>
           );
         }

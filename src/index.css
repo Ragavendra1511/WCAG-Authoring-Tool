@@ -1042,6 +1042,7 @@ a {
   border: 1px solid var(--border-color);
   padding: 10px 12px;
   text-align: left;
+  vertical-align: top;
 }
 
 .markdown-body th {
