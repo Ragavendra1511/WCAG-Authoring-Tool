@@ -1,7 +1,23 @@
 import type { CourseDetail, CourseSummary, LessonBlock, UploadResponse, User, UserRole } from './types';
 
+async function readErrorMessage(res: Response): Promise<string> {
+  const fallback = `Request failed (${res.status})`;
+  const text = await res.text().catch(() => '');
+  if (!text) return fallback;
+  try {
+    const data = JSON.parse(text);
+    if (data?.error) return String(data.error);
+    if (data?.message) return String(data.message);
+  } catch {
+    const plain = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (plain) return `${fallback}: ${plain.slice(0, 140)}`;
+  }
+  return fallback;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    credentials: 'same-origin',
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
@@ -9,16 +25,18 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     }
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const data = await res.json();
-      if (data?.error) message = data.error;
-    } catch {
-      // ignore json parse error
-    }
-    throw new Error(message);
+    throw new Error(await readErrorMessage(res));
   }
   return res.json() as Promise<T>;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
 }
 
 export const api = {
@@ -195,12 +213,72 @@ export const api = {
       method: 'POST'
     }),
 
-  uploadFile: (file: File) => {
+  uploadFile: async (file: File): Promise<UploadResponse> => {
+    // 1. Check whether Cloudinary direct signed upload is configured
+    try {
+      const sign = await request<
+        | { mode: 'local' }
+        | {
+            mode: 'cloudinary';
+            cloudName: string;
+            apiKey: string;
+            timestamp: number;
+            signature: string;
+            folder: string;
+          }
+      >('/api/upload/sign', { method: 'POST', body: '{}' });
+
+      if (sign.mode === 'cloudinary') {
+        const cloudForm = new FormData();
+        cloudForm.append('file', file);
+        cloudForm.append('api_key', sign.apiKey);
+        cloudForm.append('timestamp', String(sign.timestamp));
+        cloudForm.append('signature', sign.signature);
+        cloudForm.append('folder', sign.folder);
+
+        const cloudRes = await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(sign.cloudName)}/auto/upload`,
+          { method: 'POST', body: cloudForm }
+        );
+        if (cloudRes.ok) {
+          const data = (await cloudRes.json()) as { secure_url: string };
+          return {
+            url: data.secure_url,
+            fileName: file.name,
+            fileSize: file.size,
+            mimeType: file.type
+          };
+        }
+      }
+    } catch {
+      // Fall through to server upload paths
+    }
+
+    // 2. Try standard multipart upload through our server
     const formData = new FormData();
     formData.append('file', file);
-    return request<UploadResponse>('/api/upload', {
+    const multipartRes = await fetch('/api/upload', {
       method: 'POST',
+      credentials: 'same-origin',
       body: formData
     });
+    if (multipartRes.ok) {
+      return multipartRes.json() as Promise<UploadResponse>;
+    }
+
+    // 3. If a proxy/WAF blocked multipart/form-data (e.g., 403), fall back to JSON base64 upload
+    if (file.size <= 16 * 1024 * 1024) {
+      const dataBase64 = await fileToBase64(file);
+      return request<UploadResponse>('/api/upload-base64', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          dataBase64
+        })
+      });
+    }
+
+    throw new Error(await readErrorMessage(multipartRes));
   }
 };

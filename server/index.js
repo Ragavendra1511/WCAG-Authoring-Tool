@@ -14,24 +14,23 @@ const dataDir = path.join(rootDir, 'data');
 const uploadsDir = path.join(dataDir, 'uploads');
 const distDir = path.join(rootDir, 'dist');
 
-const useCloudinary = Boolean(
-  process.env.CLOUDINARY_CLOUD_NAME &&
-  process.env.CLOUDINARY_API_KEY &&
-  process.env.CLOUDINARY_API_SECRET
-);
+const cloudinaryCloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim() || '';
+const cloudinaryApiKey = process.env.CLOUDINARY_API_KEY?.trim() || '';
+const cloudinaryApiSecret = process.env.CLOUDINARY_API_SECRET?.trim() || '';
+const useCloudinary = Boolean(cloudinaryCloudName && cloudinaryApiKey && cloudinaryApiSecret);
 
 if (useCloudinary) {
   cloudinary.config({
-    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-    api_key: process.env.CLOUDINARY_API_KEY,
-    api_secret: process.env.CLOUDINARY_API_SECRET
+    cloud_name: cloudinaryCloudName,
+    api_key: cloudinaryApiKey,
+    api_secret: cloudinaryApiSecret
   });
 }
 
 const app = express();
 app.set('trust proxy', 1);
 app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 // Serve uploaded media/files cleanly (with optional ?download=1 to force attachment filename)
 app.get('/uploads/:filename', (req, res) => {
@@ -1180,20 +1179,56 @@ app.post('/api/courses/:courseId/progress/reset', requireAuth, async (req, res, 
   }
 });
 
-// File upload endpoint (Images, Videos, Downloadable Files)
+function uploadBufferToCloudinary(buffer) {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      { resource_type: 'auto', folder: 'course-studio', use_filename: true },
+      (err, result) => (err ? reject(err) : resolve(result))
+    );
+    stream.end(buffer);
+  });
+}
+
+function makeUploadFilename(originalName) {
+  const ext = path.extname(originalName || '').slice(0, 16);
+  const base =
+    path
+      .basename(originalName || 'file', ext)
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'file';
+  return `${base}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}${ext}`;
+}
+
+// Signed upload config for direct Cloudinary upload or local fallback
+app.post('/api/upload/sign', requireAdmin, (_req, res) => {
+  if (!useCloudinary) {
+    return res.json({ mode: 'local' });
+  }
+  const timestamp = Math.round(Date.now() / 1000);
+  const folder = 'course-studio';
+  const signature = cloudinary.utils.api_sign_request(
+    { timestamp, folder },
+    cloudinaryApiSecret
+  );
+  res.json({
+    mode: 'cloudinary',
+    cloudName: cloudinaryCloudName,
+    apiKey: cloudinaryApiKey,
+    timestamp,
+    signature,
+    folder
+  });
+});
+
+// File upload endpoint (multipart/form-data)
 app.post('/api/upload', requireAdmin, upload.single('file'), async (req, res, next) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
     }
     if (useCloudinary) {
-      const uploaded = await new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream(
-          { resource_type: 'auto', folder: 'course-studio', use_filename: true },
-          (err, result) => (err ? reject(err) : resolve(result))
-        );
-        stream.end(req.file.buffer);
-      });
+      const uploaded = await uploadBufferToCloudinary(req.file.buffer);
       return res.status(201).json({
         url: uploaded.secure_url,
         fileName: req.file.originalname,
@@ -1212,10 +1247,55 @@ app.post('/api/upload', requireAdmin, upload.single('file'), async (req, res, ne
   }
 });
 
+// JSON base64 upload fallback (works when proxies/WAFs block multipart/form-data)
+app.post('/api/upload-base64', requireAdmin, async (req, res, next) => {
+  try {
+    const { fileName = 'upload.bin', mimeType = 'application/octet-stream', dataBase64 } =
+      req.body || {};
+    if (!dataBase64 || typeof dataBase64 !== 'string') {
+      return res.status(400).json({ error: 'File data is required.' });
+    }
+
+    const cleanBase64 = dataBase64.includes(',') ? dataBase64.split(',').pop() : dataBase64;
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length === 0) {
+      return res.status(400).json({ error: 'Uploaded file is empty.' });
+    }
+
+    if (useCloudinary) {
+      const uploaded = await uploadBufferToCloudinary(buffer);
+      return res.status(201).json({
+        url: uploaded.secure_url,
+        fileName: String(fileName),
+        fileSize: buffer.length,
+        mimeType: String(mimeType)
+      });
+    }
+
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    const savedName = makeUploadFilename(String(fileName));
+    fs.writeFileSync(path.join(uploadsDir, savedName), buffer);
+    res.status(201).json({
+      url: `/uploads/${savedName}`,
+      fileName: String(fileName),
+      fileSize: buffer.length,
+      mimeType: String(mimeType)
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Error handler
 app.use((err, _req, res, _next) => {
   console.error('API error:', err);
-  res.status(500).json({ error: err instanceof Error ? err.message : 'Internal server error' });
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+        ? String(err.message)
+        : 'Internal server error';
+  res.status(500).json({ error: message });
 });
 
 // Serve built frontend in production
