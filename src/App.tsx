@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { CourseWorkspace } from './components/CourseWorkspace';
 import { HomePage } from './components/HomePage';
 import { LoginPage } from './components/LoginPage';
@@ -15,6 +16,7 @@ export function App() {
   const [activeCourse, setActiveCourse] = useState<CourseDetail | null>(null);
   const [startEditing, setStartEditing] = useState(false);
   const [usersModalOpen, setUsersModalOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -102,6 +104,7 @@ export function App() {
     window.location.hash = '';
     setActiveCourse(null);
     setUsersModalOpen(false);
+    setChangePasswordOpen(false);
     setUser(null);
   };
 
@@ -183,10 +186,16 @@ export function App() {
         loading={loadingList}
         onOpenCourse={(id, edit) => void handleOpenCourse(id, edit)}
         onOpenUsers={() => setUsersModalOpen(true)}
+        onOpenChangePassword={() => setChangePasswordOpen(true)}
         onLogout={() => void handleLogout()}
         onCreateCourse={handleCreateCourse}
         onUpdateCourse={handleUpdateCourse}
         onDeleteCourse={handleDeleteCourse}
+      />
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        userEmail={user.email}
+        onClose={() => setChangePasswordOpen(false)}
       />
       {user.role === 'admin' ? (
         <UsersModal

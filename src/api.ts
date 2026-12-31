@@ -43,6 +43,12 @@ export const api = {
       method: 'POST'
     }),
 
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword })
+    }),
+
   listUsers: () => request<User[]>('/api/users'),
 
   createUser: (input: { name: string; email: string; password: string; role: UserRole }) =>

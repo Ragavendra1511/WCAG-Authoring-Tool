@@ -396,6 +396,42 @@ app.post('/api/auth/logout', async (req, res, next) => {
   }
 });
 
+app.post('/api/auth/change-password', requireAuth, async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'Current password and new password are required.' });
+    }
+    if (String(newPassword).length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    }
+
+    const userRow = await queryGet('SELECT id, passwordHash FROM users WHERE id = ?', [req.user.id]);
+    if (!userRow || !verifyPassword(String(currentPassword), userRow.passwordHash)) {
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+
+    await execute('UPDATE users SET passwordHash = ? WHERE id = ?', [
+      hashPassword(String(newPassword)),
+      req.user.id
+    ]);
+
+    // Clear older sessions for this user while keeping the active session logged in
+    const cookies = parseCookies(req.headers.cookie);
+    const currentToken = cookies[SESSION_COOKIE];
+    if (currentToken) {
+      await execute('DELETE FROM sessions WHERE userId = ? AND token != ?', [
+        req.user.id,
+        currentToken
+      ]);
+    }
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Admin User Management endpoints
 app.get('/api/users', requireAdmin, async (_req, res, next) => {
   try {
@@ -476,6 +512,9 @@ app.patch('/api/users/:userId', requireAdmin, async (req, res, next) => {
         hashPassword(password),
         existing.id
       ]);
+      if (existing.id !== req.user.id) {
+        await execute('DELETE FROM sessions WHERE userId = ?', [existing.id]);
+      }
     }
 
     const updated = await queryGet(

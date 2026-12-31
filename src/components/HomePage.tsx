@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BookOpen,
   Edit3,
+  KeyRound,
   Layers,
   LogOut,
   Plus,
@@ -19,6 +20,7 @@ interface HomePageProps {
   loading: boolean;
   onOpenCourse: (courseId: string, startEditing?: boolean) => void;
   onOpenUsers: () => void;
+  onOpenChangePassword: () => void;
   onLogout: () => void;
   onCreateCourse: (values: {
     title: string;
@@ -46,6 +48,7 @@ export function HomePage({
   loading,
   onOpenCourse,
   onOpenUsers,
+  onOpenChangePassword,
   onLogout,
   onCreateCourse,
   onUpdateCourse,
@@ -127,6 +130,16 @@ export function HomePage({
                 </button>
               </>
             ) : null}
+            <button
+              type="button"
+              id="btn-change-password"
+              className="btn btn-ghost btn-sm"
+              title="Change password"
+              onClick={onOpenChangePassword}
+            >
+              <KeyRound size={15} />
+              <span className="hide-sm">Change Password</span>
+            </button>
             <button
               type="button"
               id="btn-logout"
