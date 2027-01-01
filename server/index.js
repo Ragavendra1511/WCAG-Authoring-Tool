@@ -1479,12 +1479,16 @@ app.post('/api/courses/:courseId/progress/reset', requireAuth, async (req, res, 
 });
 
 // AI Dictionary lookup powered by Google Gemini API + Turso cache
-const GEMINI_DICTIONARY_MODELS = [
-  'gemini-flash-lite-latest',
-  'gemini-flash-latest',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash'
-];
+const GEMINI_DICTIONARY_MODELS = Array.from(
+  new Set([
+    ...(process.env.GEMINI_MODEL?.trim() ? [process.env.GEMINI_MODEL.trim()] : []),
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-3.1-flash-lite',
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest'
+  ])
+);
 const aiRateLimiter = new Map();
 
 function checkAiRateLimit(userId) {
@@ -1610,14 +1614,23 @@ app.post('/api/ai/dictionary', requireAuth, async (req, res, next) => {
           } catch {
             if (errText) lastErrorMessage = errText.slice(0, 180);
           }
-          if ([404, 429, 500, 502, 503, 504].includes(apiRes.status)) {
+          if (/api key/i.test(lastErrorMessage)) {
+            break;
+          }
+          if ([400, 404, 410, 429, 500, 502, 503, 504].includes(apiRes.status)) {
             continue;
           }
           break;
         }
 
         const data = await apiRes.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parts = Array.isArray(data?.candidates?.[0]?.content?.parts)
+          ? data.candidates[0].content.parts
+          : [];
+        const textPart =
+          parts.find((p) => !p?.thought && typeof p?.text === 'string') ||
+          parts.find((p) => typeof p?.text === 'string');
+        const rawText = textPart?.text || '';
         const cleaned = rawText
           .replace(/^```json\s*/i, '')
           .replace(/^```\s*/i, '')
