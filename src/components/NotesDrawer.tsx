@@ -3,14 +3,22 @@ import {
   Check,
   Download,
   Edit3,
+  FileSpreadsheet,
   Highlighter,
   Plus,
+  Printer,
   StickyNote,
   Trash2,
   X
 } from 'lucide-react';
-import type { HighlightColor, UserAnnotation } from '../types';
+import type { HighlightColor, SavedWord, UserAnnotation } from '../types';
 import type { SelectionSnapshot } from '../utils/highlightDom';
+import {
+  exportNotesCsv,
+  exportNotesMarkdown,
+  exportStudyPackMarkdown,
+  openPrintableStudyDocument
+} from '../utils/studyExport';
 
 export const HIGHLIGHT_COLORS: Array<{ id: HighlightColor; label: string; hex: string }> = [
   { id: 'yellow', label: 'Yellow', hex: '#fef08a' },
@@ -26,6 +34,7 @@ interface NotesDrawerProps {
   currentItemLabel: string;
   itemLabelsByKey: Record<string, string>;
   annotations: UserAnnotation[];
+  savedWords: SavedWord[];
   focusedAnnotationId: string | null;
   pendingSelection: SelectionSnapshot | null;
   onClearPendingSelection: () => void;
@@ -54,6 +63,7 @@ export function NotesDrawer({
   currentItemLabel,
   itemLabelsByKey,
   annotations,
+  savedWords,
   focusedAnnotationId,
   pendingSelection,
   onClearPendingSelection,
@@ -134,30 +144,6 @@ export function NotesDrawer({
     }
   };
 
-  const handleExportNotes = () => {
-    const lines = [`# Study Notes & Highlights — ${courseTitle}`, ''];
-    for (const ann of annotations) {
-      const pageName = itemLabelsByKey[ann.itemKey] || ann.itemKey;
-      lines.push(`## ${pageName}`);
-      if (ann.quoteText) {
-        lines.push(`> ${ann.quoteText}`);
-      }
-      if (ann.note) {
-        lines.push(ann.note);
-      }
-      lines.push('');
-    }
-    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${courseTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'course'}-notes.md`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
   return (
     <div
       className="drawer-backdrop"
@@ -174,25 +160,70 @@ export function NotesDrawer({
             <StickyNote size={18} />
             <h2 id="notes-drawer-title">Highlights &amp; Notes</h2>
           </div>
-          <div className="notes-header-actions">
-            {annotations.length > 0 ? (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                title="Download notes as Markdown"
-                onClick={handleExportNotes}
-              >
-                <Download size={14} />
-                <span>.md</span>
-              </button>
-            ) : null}
-            <button type="button" className="icon-btn" aria-label="Close notes" onClick={onClose}>
-              <X size={18} />
-            </button>
-          </div>
+          <button type="button" className="icon-btn" aria-label="Close notes" onClick={onClose}>
+            <X size={18} />
+          </button>
         </div>
 
         <div className="study-drawer-body">
+          {annotations.length > 0 ? (
+            <div className="study-export-bar" role="group" aria-label="Export highlights and notes">
+              <span className="study-export-label">Export:</span>
+              <button
+                type="button"
+                id="btn-export-notes-md"
+                className="btn btn-ghost btn-sm"
+                title="Download notes grouped by lesson as Markdown"
+                onClick={() => exportNotesMarkdown(courseTitle, annotations, itemLabelsByKey)}
+              >
+                <Download size={13} />
+                <span>.md</span>
+              </button>
+              <button
+                type="button"
+                id="btn-export-notes-csv"
+                className="btn btn-ghost btn-sm"
+                title="Download notes & highlights as CSV"
+                onClick={() => exportNotesCsv(courseTitle, annotations, itemLabelsByKey)}
+              >
+                <FileSpreadsheet size={13} />
+                <span>.csv</span>
+              </button>
+              <button
+                type="button"
+                id="btn-export-notes-print"
+                className="btn btn-ghost btn-sm"
+                title="Print or Save as PDF"
+                onClick={() =>
+                  openPrintableStudyDocument(
+                    'Highlights & Study Notes',
+                    courseTitle,
+                    annotations,
+                    [],
+                    itemLabelsByKey
+                  )
+                }
+              >
+                <Printer size={13} />
+                <span>Print</span>
+              </button>
+              {savedWords.length > 0 ? (
+                <button
+                  type="button"
+                  id="btn-export-study-pack"
+                  className="btn btn-ghost btn-sm"
+                  title="Download Notes & Saved Vocabulary together (.md)"
+                  onClick={() =>
+                    exportStudyPackMarkdown(courseTitle, annotations, savedWords, itemLabelsByKey)
+                  }
+                >
+                  <Download size={13} />
+                  <span>Study Pack</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="notes-scope-row" role="group" aria-label="Filter notes">
             <button
               type="button"

@@ -1826,6 +1826,159 @@ app.delete('/api/annotations/:annotationId', requireAuth, async (req, res, next)
   }
 });
 
+// Per-user Saved Dictionary Vocabulary
+app.get('/api/courses/:courseId/vocabulary', requireAuth, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT id FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    if (!(await userHasCourseAccess(req.user, course.id))) {
+      return res.status(403).json({ error: 'You do not have access to this course.' });
+    }
+
+    const itemKey = typeof req.query.itemKey === 'string' ? req.query.itemKey.trim() : '';
+    const rows = itemKey
+      ? await queryAll(
+          'SELECT * FROM user_vocabulary WHERE userId = ? AND courseId = ? AND itemKey = ? ORDER BY updatedAt DESC',
+          [req.user.id, course.id, itemKey]
+        )
+      : await queryAll(
+          'SELECT * FROM user_vocabulary WHERE userId = ? AND courseId = ? ORDER BY updatedAt DESC',
+          [req.user.id, course.id]
+        );
+
+    res.json(rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/vocabulary', requireAuth, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT id FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    if (!(await userHasCourseAccess(req.user, course.id))) {
+      return res.status(403).json({ error: 'You do not have access to this course.' });
+    }
+
+    const {
+      itemKey = '',
+      word = '',
+      phonetic = '',
+      partOfSpeech = '',
+      targetLanguage = 'Tamil',
+      translation = '',
+      definition = '',
+      inContext = '',
+      example = '',
+      contextQuote = ''
+    } = req.body || {};
+
+    const cleanWord = typeof word === 'string' ? word.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
+    if (!cleanWord) {
+      return res.status(400).json({ error: 'Word is required.' });
+    }
+
+    const cleanLang =
+      typeof targetLanguage === 'string' && targetLanguage.trim()
+        ? targetLanguage.trim().slice(0, 40)
+        : 'Tamil';
+    const cleanItemKey = typeof itemKey === 'string' ? itemKey.trim().slice(0, 160) : '';
+    const cleanPhonetic = typeof phonetic === 'string' ? phonetic.trim().slice(0, 160) : '';
+    const cleanPos = typeof partOfSpeech === 'string' ? partOfSpeech.trim().slice(0, 60) : '';
+    const cleanTranslation = typeof translation === 'string' ? translation.trim().slice(0, 400) : '';
+    const cleanDefinition = typeof definition === 'string' ? definition.trim().slice(0, 2000) : '';
+    const cleanInContext = typeof inContext === 'string' ? inContext.trim().slice(0, 2000) : '';
+    const cleanExample = typeof example === 'string' ? example.trim().slice(0, 1000) : '';
+    const cleanQuote = typeof contextQuote === 'string' ? contextQuote.trim().slice(0, 900) : '';
+    const now = new Date().toISOString();
+
+    const existing = await queryGet(
+      'SELECT id FROM user_vocabulary WHERE userId = ? AND courseId = ? AND LOWER(word) = ? AND LOWER(targetLanguage) = ?',
+      [req.user.id, course.id, cleanWord.toLowerCase(), cleanLang.toLowerCase()]
+    );
+
+    if (existing) {
+      await execute(
+        `
+        UPDATE user_vocabulary
+        SET itemKey = ?, word = ?, phonetic = ?, partOfSpeech = ?, targetLanguage = ?,
+            translation = ?, definition = ?, inContext = ?, example = ?, contextQuote = ?, updatedAt = ?
+        WHERE id = ? AND userId = ?
+      `,
+        [
+          cleanItemKey,
+          cleanWord,
+          cleanPhonetic,
+          cleanPos,
+          cleanLang,
+          cleanTranslation,
+          cleanDefinition,
+          cleanInContext,
+          cleanExample,
+          cleanQuote,
+          now,
+          existing.id,
+          req.user.id
+        ]
+      );
+      const updated = await queryGet('SELECT * FROM user_vocabulary WHERE id = ?', [existing.id]);
+      return res.status(200).json(updated);
+    }
+
+    const id = makeId('voc');
+    await execute(
+      `
+      INSERT INTO user_vocabulary (
+        id, userId, courseId, itemKey, word, phonetic, partOfSpeech, targetLanguage,
+        translation, definition, inContext, example, contextQuote, createdAt, updatedAt
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+      [
+        id,
+        req.user.id,
+        course.id,
+        cleanItemKey,
+        cleanWord,
+        cleanPhonetic,
+        cleanPos,
+        cleanLang,
+        cleanTranslation,
+        cleanDefinition,
+        cleanInContext,
+        cleanExample,
+        cleanQuote,
+        now,
+        now
+      ]
+    );
+
+    const created = await queryGet('SELECT * FROM user_vocabulary WHERE id = ?', [id]);
+    res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/vocabulary/:vocabId', requireAuth, async (req, res, next) => {
+  try {
+    const info = await execute('DELETE FROM user_vocabulary WHERE id = ? AND userId = ?', [
+      req.params.vocabId,
+      req.user.id
+    ]);
+    if (info.changes === 0) {
+      return res.status(404).json({ error: 'Saved word not found.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 function uploadBufferToCloudinary(buffer) {
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(

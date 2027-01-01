@@ -6,6 +6,7 @@ import type {
   HighlightColor,
   ImportCoursesResponse,
   LessonBlock,
+  SavedWord,
   UploadResponse,
   User,
   UserAnnotation,
@@ -275,6 +276,36 @@ export const api = {
 
   deleteAnnotation: (annotationId: string) =>
     request<{ ok: boolean }>(`/api/annotations/${annotationId}`, {
+      method: 'DELETE'
+    }),
+
+  listVocabulary: (courseId: string, itemKey?: string) => {
+    const qs = itemKey ? `?itemKey=${encodeURIComponent(itemKey)}` : '';
+    return request<SavedWord[]>(`/api/courses/${courseId}/vocabulary${qs}`);
+  },
+
+  saveVocabularyWord: (
+    courseId: string,
+    input: {
+      itemKey?: string;
+      word: string;
+      phonetic?: string;
+      partOfSpeech?: string;
+      targetLanguage: string;
+      translation?: string;
+      definition?: string;
+      inContext?: string;
+      example?: string;
+      contextQuote?: string;
+    }
+  ) =>
+    request<SavedWord>(`/api/courses/${courseId}/vocabulary`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+
+  deleteVocabularyWord: (vocabId: string) =>
+    request<{ ok: boolean }>(`/api/vocabulary/${vocabId}`, {
       method: 'DELETE'
     }),
 

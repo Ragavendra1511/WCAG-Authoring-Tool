@@ -660,6 +660,24 @@ export async function initDb() {
       createdAt TEXT NOT NULL,
       updatedAt TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS user_vocabulary (
+      id TEXT PRIMARY KEY,
+      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      itemKey TEXT NOT NULL DEFAULT '',
+      word TEXT NOT NULL,
+      phonetic TEXT NOT NULL DEFAULT '',
+      partOfSpeech TEXT NOT NULL DEFAULT '',
+      targetLanguage TEXT NOT NULL DEFAULT 'Tamil',
+      translation TEXT NOT NULL DEFAULT '',
+      definition TEXT NOT NULL DEFAULT '',
+      inContext TEXT NOT NULL DEFAULT '',
+      example TEXT NOT NULL DEFAULT '',
+      contextQuote TEXT NOT NULL DEFAULT '',
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
   `);
 
   await seedAdminFromEnvIfEmpty();

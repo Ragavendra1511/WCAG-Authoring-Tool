@@ -32,6 +32,7 @@ import type {
   HighlightColor,
   LessonBlock,
   ModuleItem,
+  SavedWord,
   User,
   UserAnnotation
 } from '../types';
@@ -307,6 +308,7 @@ export function CourseWorkspace({
   // AI Dictionary & Study Notes / Highlights state
   const lessonArticleRef = useRef<HTMLElement | null>(null);
   const [annotations, setAnnotations] = useState<UserAnnotation[]>([]);
+  const [savedWords, setSavedWords] = useState<SavedWord[]>([]);
   const [selectionBar, setSelectionBar] = useState<SelectionSnapshot | null>(null);
   const [dictState, setDictState] = useState<{ open: boolean; word: string; context: string }>({
     open: false,
@@ -332,10 +334,15 @@ export function CourseWorkspace({
 
   useEffect(() => {
     let active = true;
-    void api
-      .listAnnotations(course.id)
-      .then((rows) => {
-        if (active) setAnnotations(rows);
+    void Promise.all([
+      api.listAnnotations(course.id),
+      api.listVocabulary(course.id)
+    ])
+      .then(([annRows, vocabRows]) => {
+        if (active) {
+          setAnnotations(annRows);
+          setSavedWords(vocabRows);
+        }
       })
       .catch(() => {
         // Ignore transient fetch errors
@@ -374,6 +381,28 @@ export function CourseWorkspace({
       document.removeEventListener('selectionchange', syncSelection);
     };
   }, [editMode, currentItem?.key]);
+
+  const handleSaveWord = async (input: {
+    itemKey?: string;
+    word: string;
+    phonetic?: string;
+    partOfSpeech?: string;
+    targetLanguage: string;
+    translation?: string;
+    definition?: string;
+    inContext?: string;
+    example?: string;
+    contextQuote?: string;
+  }) => {
+    const saved = await api.saveVocabularyWord(course.id, input);
+    setSavedWords((prev) => [saved, ...prev.filter((w) => w.id !== saved.id)]);
+    return saved;
+  };
+
+  const handleDeleteWord = async (vocabId: string) => {
+    await api.deleteVocabularyWord(vocabId);
+    setSavedWords((prev) => prev.filter((w) => w.id !== vocabId));
+  };
 
   const handleCreateAnnotation = async (input: {
     itemKey: string;
@@ -498,7 +527,9 @@ export function CourseWorkspace({
             }
           >
             <BookOpen size={14} />
-            <span className="hide-sm">Dictionary</span>
+            <span className="hide-sm">
+              Dictionary{savedWords.length > 0 ? ` (${savedWords.length})` : ''}
+            </span>
           </button>
 
           <button
@@ -1142,8 +1173,15 @@ export function CourseWorkspace({
 
       <DictionaryDrawer
         open={dictState.open}
+        courseTitle={course.title}
+        currentItemKey={currentItem?.key || null}
+        itemLabelsByKey={itemLabelsByKey}
         initialWord={dictState.word}
         initialContext={dictState.context}
+        savedWords={savedWords}
+        annotations={annotations}
+        onSaveWord={handleSaveWord}
+        onDeleteWord={handleDeleteWord}
         onClose={() => setDictState((prev) => ({ ...prev, open: false }))}
       />
 
@@ -1154,6 +1192,7 @@ export function CourseWorkspace({
         currentItemLabel={currentItem?.title || 'Lesson'}
         itemLabelsByKey={itemLabelsByKey}
         annotations={annotations}
+        savedWords={savedWords}
         focusedAnnotationId={focusedAnnotationId}
         pendingSelection={pendingNoteSelection}
         onClearPendingSelection={() => setPendingNoteSelection(null)}

@@ -215,3 +215,20 @@ export interface UserAnnotation {
   updatedAt: string;
 }
 
+export interface SavedWord {
+  id: string;
+  userId: string;
+  courseId: string;
+  itemKey: string;
+  word: string;
+  phonetic: string;
+  partOfSpeech: string;
+  targetLanguage: string;
+  translation: string;
+  definition: string;
+  inContext: string;
+  example: string;
+  contextQuote: string;
+  createdAt: string;
+  updatedAt: string;
+}
