@@ -1050,6 +1050,24 @@ a {
   font-weight: 600;
 }
 
+.table-scroll-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 10px 0;
+  border-radius: var(--radius-sm);
+}
+
+.table-scroll-wrap table {
+  margin: 0;
+  min-width: 100%;
+}
+
+.table-scroll-wrap:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
 /* Signature Floating-Tab Callout Card (matching reference screenshot) */
 .block-callout {
   position: relative;
@@ -1717,17 +1735,23 @@ a {
 }
 
 /* Responsive Breakpoints */
+@media (max-width: 1080px) {
+  .course-sidebar {
+    width: 248px;
+  }
+}
+
 @media (max-width: 960px) {
   .markdown-editor-shell.split {
     grid-template-columns: 1fr;
   }
 
   .reader-container {
-    padding: 16px 20px 48px;
+    padding: 16px 22px 48px;
   }
 }
 
-@media (max-width: 780px) {
+@media (max-width: 900px) {
   .mobile-menu-btn,
   .mobile-close-btn {
     display: inline-flex;
@@ -1737,23 +1761,22 @@ a {
     margin-left: auto;
   }
 
-  .hide-sm {
-    display: none;
-  }
-
   .sidebar-backdrop {
     position: fixed;
-    inset: 48px 0 0;
+    inset: 0;
     background: rgba(15, 23, 42, 0.35);
-    z-index: 35;
+    z-index: 40;
   }
 
   .course-sidebar {
     position: fixed;
-    top: 48px;
+    top: 0;
     left: 0;
     bottom: 0;
-    z-index: 40;
+    width: 86vw;
+    max-width: 320px;
+    max-height: none;
+    z-index: 45;
     transform: translateX(-100%);
     transition: transform 0.2s ease;
     box-shadow: var(--shadow-md);
@@ -1762,7 +1785,9 @@ a {
   .course-sidebar.open {
     transform: translateX(0);
   }
+}
 
+@media (max-width: 780px) {
   .reader-pagination-bar {
     grid-template-columns: 1fr;
     justify-items: center;
@@ -1783,6 +1808,12 @@ a {
   .block-file {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+@media (max-width: 640px) {
+  .hide-sm {
+    display: none;
   }
 }
 
@@ -2020,7 +2051,7 @@ a {
   color: var(--text-muted);
 }
 
-@media (max-width: 600px) {
+@media (max-width: 720px) {
   .add-user-grid {
     grid-template-columns: 1fr;
   }
@@ -3421,7 +3452,25 @@ a {
   .dyslexia-stage {
     padding: 16px;
   }
+
+  .md-dropdown-menu,
+  .md-table-popover,
+  .slash-table-picker,
+  .slash-menu {
+    max-width: calc(100vw - 32px);
+  }
 }
+
+@media (max-width: 480px) {
+  .input-with-action {
+    flex-wrap: wrap;
+  }
+
+  .input-with-action .input-field {
+    flex: 1 1 100%;
+  }
+}
+
 
 
 

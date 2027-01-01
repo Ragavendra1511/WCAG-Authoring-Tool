@@ -10,6 +10,7 @@ import {
   Play
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import type { Components } from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -20,6 +21,14 @@ import { InteractiveBlockRenderer, WidgetBlockRenderer } from './InteractiveBloc
 interface BlockRendererProps {
   blocks: LessonBlock[];
 }
+
+const markdownComponents: Components = {
+  table: ({ children, ...props }) => (
+    <div className="table-scroll-wrap" tabIndex={0} role="region" aria-label="Scrollable table">
+      <table {...props}>{children}</table>
+    </div>
+  )
+};
 
 function CalloutIcon({ variant }: { variant: CalloutVariant }) {
   switch (variant) {
@@ -93,7 +102,11 @@ function CalloutBlock({ block }: { block: CalloutBlockData }) {
             }
           >
             <div className="markdown-body">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]}>
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={[rehypeRaw, rehypeSanitize]}
+                components={markdownComponents}
+              >
                 {block.markdown}
               </ReactMarkdown>
             </div>
@@ -119,7 +132,11 @@ export function BlockRenderer({ blocks }: BlockRendererProps) {
         if (block.type === 'text') {
           return (
             <div key={block.id} className="block-text markdown-body">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]}>
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={[rehypeRaw, rehypeSanitize]}
+                components={markdownComponents}
+              >
                 {block.markdown}
               </ReactMarkdown>
             </div>
