@@ -1,0 +1,120 @@
+name: Build Android TWA (APK & AAB)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'android-twa/**'
+      - 'public/.well-known/assetlinks.json'
+      - '.github/workflows/build-android-twa.yml'
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Prepare signing keystore
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+            PASS="${KEYSTORE_PASS:-coursestudio123}"
+            ALIAS="${KEY_ALIAS:-coursestudio}"
+            KPASS="${KEY_PASS:-$PASS}"
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret found; generating temporary signing key for APK testing."
+            PASS="coursestudio123"
+            ALIAS="coursestudio"
+            KPASS="coursestudio123"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$KPASS" \
+              -dname "CN=Course Studio, OU=Education, O=Course Studio, C=IN"
+          fi
+          SHA256=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$PASS" | grep "SHA256:" | awk '{print $2}')
+          echo "path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+          echo "alias=$ALIAS" >> "$GITHUB_OUTPUT"
+          echo "pass=$PASS" >> "$GITHUB_OUTPUT"
+          echo "kpass=$KPASS" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Build APK and AAB with Gradle
+        working-directory: android-twa
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease bundleRelease
+
+      - name: Align and sign APK & AAB
+        working-directory: android-twa
+        run: |
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+
+          RAW_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            RAW_APK="app/build/outputs/apk/release/app-release.apk"
+          fi
+
+          "$ZIPALIGN" -p -f 4 \
+            "$RAW_APK" \
+            app/build/outputs/apk/release/CourseStudio-release-aligned.apk
+
+          "$APKSIGNER" sign \
+            --ks "${{ steps.keystore.outputs.path }}" \
+            --ks-key-alias "${{ steps.keystore.outputs.alias }}" \
+            --ks-pass "pass:${{ steps.keystore.outputs.pass }}" \
+            --key-pass "pass:${{ steps.keystore.outputs.kpass }}" \
+            --out "$RUNNER_TEMP/CourseStudio-release.apk" \
+            app/build/outputs/apk/release/CourseStudio-release-aligned.apk
+
+          "$APKSIGNER" verify --verbose "$RUNNER_TEMP/CourseStudio-release.apk"
+
+          cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/CourseStudio-release.aab"
+          jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
+            -keystore "${{ steps.keystore.outputs.path }}" \
+            -storepass "${{ steps.keystore.outputs.pass }}" \
+            -keypass "${{ steps.keystore.outputs.kpass }}" \
+            "$RUNNER_TEMP/CourseStudio-release.aab" \
+            "${{ steps.keystore.outputs.alias }}"
+
+      - name: Write signing summary
+        run: |
+          {
+            echo "### Android TWA Build Ready"
+            echo "- **Package ID:** \`com.ragavendra.coursestudio\`"
+            echo "- **Signing SHA-256:** \`${{ steps.keystore.outputs.sha256 }}\`"
+            echo ""
+            echo "If you want the app to open without the Chrome address bar, set this on Render:"
+            echo "- \`ANDROID_SHA256_FINGERPRINTS=${{ steps.keystore.outputs.sha256 }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK and AAB artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CourseStudio-Android-TWA
+          path: |
+            ${{ runner.temp }}/CourseStudio-release.apk
+            ${{ runner.temp }}/CourseStudio-release.aab

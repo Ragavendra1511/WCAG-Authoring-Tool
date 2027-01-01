@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "Course Studio — Learning Portal",
   "short_name": "Course Studio",
   "description": "Structured course library, split-pane course reader, and dual Visual Block + Markdown authoring.",

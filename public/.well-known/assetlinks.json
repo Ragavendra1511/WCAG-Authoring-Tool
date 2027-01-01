@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.ragavendra.coursestudio",
+      "sha256_cert_fingerprints": [
+        "24:34:81:DD:75:C0:BC:35:FA:1A:D9:C1:E4:C2:EC:3A:52:85:1E:27:4B:B2:B9:02:73:09:CF:5A:32:08:A7:92"
+      ]
+    }
+  }
+]

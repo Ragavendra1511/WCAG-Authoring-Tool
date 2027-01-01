@@ -2098,9 +2098,46 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: message });
 });
 
+// Android Digital Asset Links (TWA verification)
+app.get('/.well-known/assetlinks.json', (_req, res) => {
+  const envFingerprints = (process.env.ANDROID_SHA256_FINGERPRINTS || '')
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+  const envPackage = process.env.ANDROID_PACKAGE_NAME?.trim() || 'com.ragavendra.coursestudio';
+
+  if (envFingerprints.length > 0) {
+    return res.set('Cache-Control', 'public, max-age=300').json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: envPackage,
+          sha256_cert_fingerprints: envFingerprints
+        }
+      }
+    ]);
+  }
+
+  const candidatePaths = [
+    path.join(distDir, '.well-known', 'assetlinks.json'),
+    path.resolve(process.cwd(), 'public', '.well-known', 'assetlinks.json')
+  ];
+  for (const filePath of candidatePaths) {
+    if (fs.existsSync(filePath)) {
+      return res
+        .set('Cache-Control', 'public, max-age=300')
+        .type('application/json')
+        .sendFile(filePath, { dotfiles: 'allow' });
+    }
+  }
+
+  return res.status(404).json({ error: 'assetlinks.json not configured' });
+});
+
 // Serve built frontend in production
 if (fs.existsSync(distDir)) {
-  app.use(express.static(distDir));
+  app.use(express.static(distDir, { dotfiles: 'allow' }));
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
       return next();

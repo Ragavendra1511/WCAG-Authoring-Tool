@@ -4,3 +4,12 @@ data/
 .env*
 *.log
 .DS_Store
+*.keystore
+*.jks
+*.apk
+*.aab
+keystore.properties
+android-twa/.gradle/
+android-twa/build/
+android-twa/app/build/
+android-twa/local.properties

@@ -1,0 +1,47 @@
+{
+  "packageId": "com.ragavendra.coursestudio",
+  "host": "wcag-authoring-tool.onrender.com",
+  "name": "Course Studio — Learning Portal",
+  "launcherName": "Course Studio",
+  "display": "standalone",
+  "themeColor": "#175BC4",
+  "themeColorDark": "#0F172A",
+  "navigationColor": "#FFFFFF",
+  "navigationColorDark": "#0F172A",
+  "navigationDividerColor": "#E2E8F0",
+  "navigationDividerColorDark": "#1E293B",
+  "backgroundColor": "#F4F6F9",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://wcag-authoring-tool.onrender.com/pwa-512x512.png",
+  "maskableIconUrl": "https://wcag-authoring-tool.onrender.com/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "coursestudio"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://wcag-authoring-tool.onrender.com/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://wcag-authoring-tool.onrender.com/",
+  "minSdkVersion": 24,
+  "orientation": "any",
+  "fingerprints": [
+    {
+      "name": "default",
+      "value": "24:34:81:DD:75:C0:BC:35:FA:1A:D9:C1:E4:C2:EC:3A:52:85:1E:27:4B:B2:B9:02:73:09:CF:5A:32:08:A7:92"
+    }
+  ],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": []
+}
