@@ -2,10 +2,13 @@ import type {
   CourseBackupPayload,
   CourseDetail,
   CourseSummary,
+  DictionaryResult,
+  HighlightColor,
   ImportCoursesResponse,
   LessonBlock,
   UploadResponse,
   User,
+  UserAnnotation,
   UserRole
 } from './types';
 
@@ -231,6 +234,48 @@ export const api = {
   resetProgress: (courseId: string) =>
     request<CourseDetail>(`/api/courses/${courseId}/progress/reset`, {
       method: 'POST'
+    }),
+
+  lookupDictionary: (input: { word: string; context?: string; targetLanguage: string }) =>
+    request<DictionaryResult>('/api/ai/dictionary', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+
+  listAnnotations: (courseId: string, itemKey?: string) => {
+    const qs = itemKey ? `?itemKey=${encodeURIComponent(itemKey)}` : '';
+    return request<UserAnnotation[]>(`/api/courses/${courseId}/annotations${qs}`);
+  },
+
+  createAnnotation: (
+    courseId: string,
+    input: {
+      itemKey: string;
+      blockId?: string;
+      quoteText?: string;
+      prefixText?: string;
+      suffixText?: string;
+      color?: HighlightColor;
+      note?: string;
+    }
+  ) =>
+    request<UserAnnotation>(`/api/courses/${courseId}/annotations`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    }),
+
+  updateAnnotation: (
+    annotationId: string,
+    input: Partial<{ color: HighlightColor; note: string }>
+  ) =>
+    request<UserAnnotation>(`/api/annotations/${annotationId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    }),
+
+  deleteAnnotation: (annotationId: string) =>
+    request<{ ok: boolean }>(`/api/annotations/${annotationId}`, {
+      method: 'DELETE'
     }),
 
   uploadFile: async (file: File): Promise<UploadResponse> => {

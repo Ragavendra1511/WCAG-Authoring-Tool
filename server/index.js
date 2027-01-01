@@ -1478,6 +1478,341 @@ app.post('/api/courses/:courseId/progress/reset', requireAuth, async (req, res, 
   }
 });
 
+// AI Dictionary lookup powered by Google Gemini API + Turso cache
+const GEMINI_DICTIONARY_MODELS = [
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash'
+];
+const aiRateLimiter = new Map();
+
+function checkAiRateLimit(userId) {
+  const now = Date.now();
+  const windowMs = 60 * 1000;
+  const maxPerMinute = 25;
+  const timestamps = (aiRateLimiter.get(userId) || []).filter((ts) => now - ts < windowMs);
+  if (timestamps.length >= maxPerMinute) {
+    return false;
+  }
+  timestamps.push(now);
+  aiRateLimiter.set(userId, timestamps);
+  return true;
+}
+
+app.post('/api/ai/dictionary', requireAuth, async (req, res, next) => {
+  try {
+    const rawWord = typeof req.body?.word === 'string' ? req.body.word.trim() : '';
+    const rawContext = typeof req.body?.context === 'string' ? req.body.context.trim() : '';
+    const rawLang =
+      typeof req.body?.targetLanguage === 'string' && req.body.targetLanguage.trim()
+        ? req.body.targetLanguage.trim()
+        : 'Tamil';
+
+    if (!rawWord) {
+      return res.status(400).json({ error: 'Please select or enter a word to look up.' });
+    }
+    if (rawWord.length > 120) {
+      return res.status(400).json({ error: 'Please select a shorter word or phrase (up to 120 characters).' });
+    }
+
+    const word = rawWord.replace(/\s+/g, ' ');
+    const targetLanguage = rawLang.slice(0, 40);
+    const context = rawContext.replace(/\s+/g, ' ').slice(0, 900);
+
+    const contextHash = crypto
+      .createHash('sha256')
+      .update(context.toLowerCase())
+      .digest('hex')
+      .slice(0, 16);
+    const cacheKey = crypto
+      .createHash('sha256')
+      .update(`${word.toLowerCase()}|${targetLanguage.toLowerCase()}|${contextHash}`)
+      .digest('hex');
+
+    const cached = await queryGet('SELECT resultJson FROM dictionary_cache WHERE cacheKey = ?', [
+      cacheKey
+    ]);
+    if (cached?.resultJson) {
+      try {
+        const parsedCached = JSON.parse(cached.resultJson);
+        return res.json({ ...parsedCached, targetLanguage, cached: true });
+      } catch {
+        // Fall through to fresh lookup
+      }
+    }
+
+    const geminiKey = process.env.GEMINI_API_KEY?.trim() || '';
+    if (!geminiKey) {
+      return res.status(503).json({
+        error:
+          'AI Dictionary is not configured on this server yet. Add GEMINI_API_KEY to your environment variables.'
+      });
+    }
+
+    if (!checkAiRateLimit(req.user.id)) {
+      return res
+        .status(429)
+        .json({ error: 'Too many dictionary lookups in a minute. Please wait a moment.' });
+    }
+
+    const prompt = [
+      'You are a helpful multilingual learning dictionary assistant for an online course platform.',
+      `Explain the selected term: ${JSON.stringify(word)}`,
+      `Target native language for translation: ${JSON.stringify(targetLanguage)}`,
+      context
+        ? `Lesson context sentence/paragraph: ${JSON.stringify(context)}`
+        : 'Lesson context: (No surrounding sentence provided)',
+      '',
+      'Return valid JSON ONLY (no markdown fences) with these exact string keys:',
+      '- "word": the looked-up word or short phrase (cleaned casing)',
+      '- "phonetic": IPA or clear syllable pronunciation guide (e.g. "/ˈlændmɑːrk/")',
+      '- "partOfSpeech": grammatical category (e.g. "noun", "verb", "adjective", "phrase")',
+      '- "definition": clear, concise 1-2 sentence standard definition in English',
+      `- "translation": accurate natural translation into ${targetLanguage} (include Latin transliteration in parentheses if the script is non-Latin)`,
+      '- "inContext": 1-2 sentences explaining what this word/phrase specifically means in the given lesson context (or how it is commonly used in learning/accessibility if no context was given)',
+      '- "example": one short example sentence using the word naturally'
+    ].join('\n');
+
+    let geminiResult = null;
+    let lastErrorStatus = 500;
+    let lastErrorMessage = 'Gemini API request failed.';
+
+    for (const model of GEMINI_DICTIONARY_MODELS) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      try {
+        const apiRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': geminiKey
+            },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                temperature: 0.2
+              }
+            })
+          }
+        );
+
+        if (!apiRes.ok) {
+          lastErrorStatus = apiRes.status;
+          const errText = await apiRes.text().catch(() => '');
+          try {
+            const errJson = JSON.parse(errText);
+            lastErrorMessage = errJson?.error?.message || lastErrorMessage;
+          } catch {
+            if (errText) lastErrorMessage = errText.slice(0, 180);
+          }
+          if ([404, 429, 500, 502, 503, 504].includes(apiRes.status)) {
+            continue;
+          }
+          break;
+        }
+
+        const data = await apiRes.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const cleaned = rawText
+          .replace(/^```json\s*/i, '')
+          .replace(/^```\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        const parsed = JSON.parse(cleaned);
+        geminiResult = {
+          word: typeof parsed.word === 'string' && parsed.word.trim() ? parsed.word.trim() : word,
+          phonetic: typeof parsed.phonetic === 'string' ? parsed.phonetic.trim() : '',
+          partOfSpeech: typeof parsed.partOfSpeech === 'string' ? parsed.partOfSpeech.trim() : '',
+          definition: typeof parsed.definition === 'string' ? parsed.definition.trim() : '',
+          translation: typeof parsed.translation === 'string' ? parsed.translation.trim() : '',
+          inContext: typeof parsed.inContext === 'string' ? parsed.inContext.trim() : '',
+          example: typeof parsed.example === 'string' ? parsed.example.trim() : ''
+        };
+        break;
+      } catch (err) {
+        lastErrorMessage = err instanceof Error ? err.message : 'Unable to reach Gemini API.';
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    if (!geminiResult) {
+      return res
+        .status(lastErrorStatus >= 400 && lastErrorStatus < 600 ? lastErrorStatus : 502)
+        .json({ error: lastErrorMessage });
+    }
+
+    await execute(
+      `
+      INSERT INTO dictionary_cache (cacheKey, word, targetLang, contextHash, resultJson, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(cacheKey) DO UPDATE SET
+        resultJson = excluded.resultJson,
+        createdAt = excluded.createdAt
+    `,
+      [
+        cacheKey,
+        word.toLowerCase(),
+        targetLanguage.toLowerCase(),
+        contextHash,
+        JSON.stringify(geminiResult),
+        new Date().toISOString()
+      ]
+    );
+
+    res.json({ ...geminiResult, targetLanguage, cached: false });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Per-user Highlights & Study Notes
+const ALLOWED_HIGHLIGHT_COLORS = new Set(['yellow', 'green', 'blue', 'pink']);
+
+app.get('/api/courses/:courseId/annotations', requireAuth, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT id FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    if (!(await userHasCourseAccess(req.user, course.id))) {
+      return res.status(403).json({ error: 'You do not have access to this course.' });
+    }
+
+    const itemKey = typeof req.query.itemKey === 'string' ? req.query.itemKey.trim() : '';
+    const rows = itemKey
+      ? await queryAll(
+          'SELECT * FROM user_annotations WHERE userId = ? AND courseId = ? AND itemKey = ? ORDER BY createdAt ASC',
+          [req.user.id, course.id, itemKey]
+        )
+      : await queryAll(
+          'SELECT * FROM user_annotations WHERE userId = ? AND courseId = ? ORDER BY createdAt ASC',
+          [req.user.id, course.id]
+        );
+
+    res.json(rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/courses/:courseId/annotations', requireAuth, async (req, res, next) => {
+  try {
+    const course = await queryGet('SELECT id FROM courses WHERE id = ?', [req.params.courseId]);
+    if (!course) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+    if (!(await userHasCourseAccess(req.user, course.id))) {
+      return res.status(403).json({ error: 'You do not have access to this course.' });
+    }
+
+    const {
+      itemKey,
+      blockId = '',
+      quoteText = '',
+      prefixText = '',
+      suffixText = '',
+      color = 'yellow',
+      note = ''
+    } = req.body || {};
+
+    if (!itemKey || typeof itemKey !== 'string' || !itemKey.trim()) {
+      return res.status(400).json({ error: 'itemKey is required.' });
+    }
+
+    const cleanQuote = typeof quoteText === 'string' ? quoteText.trim().slice(0, 1500) : '';
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 4000) : '';
+    if (!cleanQuote && !cleanNote) {
+      return res.status(400).json({ error: 'Select text to highlight or enter a note.' });
+    }
+
+    const cleanColor = ALLOWED_HIGHLIGHT_COLORS.has(color) ? color : 'yellow';
+    const id = makeId('ann');
+    const now = new Date().toISOString();
+
+    await execute(
+      `
+      INSERT INTO user_annotations (id, userId, courseId, itemKey, blockId, quoteText, prefixText, suffixText, color, note, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+      [
+        id,
+        req.user.id,
+        course.id,
+        itemKey.trim(),
+        typeof blockId === 'string' ? blockId.trim() : '',
+        cleanQuote,
+        typeof prefixText === 'string' ? prefixText.slice(-40) : '',
+        typeof suffixText === 'string' ? suffixText.slice(0, 40) : '',
+        cleanColor,
+        cleanNote,
+        now,
+        now
+      ]
+    );
+
+    const created = await queryGet('SELECT * FROM user_annotations WHERE id = ?', [id]);
+    res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/annotations/:annotationId', requireAuth, async (req, res, next) => {
+  try {
+    const existing = await queryGet(
+      'SELECT * FROM user_annotations WHERE id = ? AND userId = ?',
+      [req.params.annotationId, req.user.id]
+    );
+    if (!existing) {
+      return res.status(404).json({ error: 'Annotation not found.' });
+    }
+
+    const body = req.body || {};
+    const nextColor =
+      typeof body.color === 'string' && ALLOWED_HIGHLIGHT_COLORS.has(body.color)
+        ? body.color
+        : existing.color;
+    const nextNote =
+      typeof body.note === 'string' ? body.note.trim().slice(0, 4000) : existing.note;
+
+    if (!existing.quoteText && !nextNote) {
+      return res.status(400).json({ error: 'Note text cannot be empty.' });
+    }
+
+    const now = new Date().toISOString();
+    await execute(
+      'UPDATE user_annotations SET color = ?, note = ?, updatedAt = ? WHERE id = ? AND userId = ?',
+      [nextColor, nextNote, now, existing.id, req.user.id]
+    );
+
+    const updated = await queryGet('SELECT * FROM user_annotations WHERE id = ?', [existing.id]);
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/annotations/:annotationId', requireAuth, async (req, res, next) => {
+  try {
+    const info = await execute('DELETE FROM user_annotations WHERE id = ? AND userId = ?', [
+      req.params.annotationId,
+      req.user.id
+    ]);
+    if (info.changes === 0) {
+      return res.status(404).json({ error: 'Annotation not found.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 function uploadBufferToCloudinary(buffer) {
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(

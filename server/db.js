@@ -636,6 +636,30 @@ export async function initDb() {
       assignedAt TEXT NOT NULL,
       PRIMARY KEY (userId, courseId)
     );
+
+    CREATE TABLE IF NOT EXISTS dictionary_cache (
+      cacheKey TEXT PRIMARY KEY,
+      word TEXT NOT NULL,
+      targetLang TEXT NOT NULL,
+      contextHash TEXT NOT NULL,
+      resultJson TEXT NOT NULL,
+      createdAt TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS user_annotations (
+      id TEXT PRIMARY KEY,
+      userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      courseId TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      itemKey TEXT NOT NULL,
+      blockId TEXT NOT NULL DEFAULT '',
+      quoteText TEXT NOT NULL DEFAULT '',
+      prefixText TEXT NOT NULL DEFAULT '',
+      suffixText TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT 'yellow',
+      note TEXT NOT NULL DEFAULT '',
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
   `);
 
   await seedAdminFromEnvIfEmpty();

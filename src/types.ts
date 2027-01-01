@@ -185,3 +185,33 @@ export interface ImportCoursesResponse {
   importedCount: number;
   courses: CourseSummary[];
 }
+
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink';
+
+export interface DictionaryResult {
+  word: string;
+  phonetic: string;
+  partOfSpeech: string;
+  definition: string;
+  translation: string;
+  inContext: string;
+  example?: string;
+  targetLanguage: string;
+  cached?: boolean;
+}
+
+export interface UserAnnotation {
+  id: string;
+  userId: string;
+  courseId: string;
+  itemKey: string;
+  blockId: string;
+  quoteText: string;
+  prefixText: string;
+  suffixText: string;
+  color: HighlightColor;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+

@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -20,21 +21,33 @@ import {
   Plus,
   RotateCcw,
   Settings,
+  StickyNote,
   Trash2,
   X
 } from 'lucide-react';
 import { api } from '../api';
-import type { ActiveNode, CourseDetail, LessonBlock, ModuleItem, User } from '../types';
+import type {
+  ActiveNode,
+  CourseDetail,
+  HighlightColor,
+  LessonBlock,
+  ModuleItem,
+  User,
+  UserAnnotation
+} from '../types';
 import {
   courseDetailToBackupItem,
   downloadFullArchiveZip,
   downloadJsonBackup,
   downloadMarkdownForCourse
 } from '../utils/courseBackup';
+import { captureSelectionInside, type SelectionSnapshot } from '../utils/highlightDom';
 import { BlockRenderer } from './BlockRenderer';
 import { ActionDialog } from './ActionDialog';
 import { CourseModal } from './CourseModal';
+import { DictionaryDrawer } from './DictionaryDrawer';
 import { LessonEditor } from './LessonEditor';
+import { HIGHLIGHT_COLORS, NotesDrawer } from './NotesDrawer';
 
 interface FlatNavItem {
   key: string;
@@ -291,6 +304,158 @@ export function CourseWorkspace({
     }
   };
 
+  // AI Dictionary & Study Notes / Highlights state
+  const lessonArticleRef = useRef<HTMLElement | null>(null);
+  const [annotations, setAnnotations] = useState<UserAnnotation[]>([]);
+  const [selectionBar, setSelectionBar] = useState<SelectionSnapshot | null>(null);
+  const [dictState, setDictState] = useState<{ open: boolean; word: string; context: string }>({
+    open: false,
+    word: '',
+    context: ''
+  });
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [focusedAnnotationId, setFocusedAnnotationId] = useState<string | null>(null);
+  const [pendingNoteSelection, setPendingNoteSelection] = useState<SelectionSnapshot | null>(null);
+
+  const itemLabelsByKey = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const item of flatItems) {
+      map[item.key] = item.title;
+    }
+    return map;
+  }, [flatItems]);
+
+  const currentPageAnnotations = useMemo(() => {
+    if (!currentItem) return [];
+    return annotations.filter((a) => a.itemKey === currentItem.key);
+  }, [annotations, currentItem]);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .listAnnotations(course.id)
+      .then((rows) => {
+        if (active) setAnnotations(rows);
+      })
+      .catch(() => {
+        // Ignore transient fetch errors
+      });
+    return () => {
+      active = false;
+    };
+  }, [course.id]);
+
+  // Clear selection bar when navigating or entering edit mode
+  useEffect(() => {
+    setSelectionBar(null);
+  }, [currentItem?.key, editMode]);
+
+  // Capture text selection inside Reader View for Define / Highlight / Note toolbar
+  useEffect(() => {
+    if (editMode) return;
+    let timer: number | undefined;
+    const syncSelection = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const snap = captureSelectionInside(lessonArticleRef.current);
+        setSelectionBar(snap);
+      }, 120);
+    };
+
+    document.addEventListener('mouseup', syncSelection);
+    document.addEventListener('keyup', syncSelection);
+    document.addEventListener('touchend', syncSelection);
+    document.addEventListener('selectionchange', syncSelection);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('mouseup', syncSelection);
+      document.removeEventListener('keyup', syncSelection);
+      document.removeEventListener('touchend', syncSelection);
+      document.removeEventListener('selectionchange', syncSelection);
+    };
+  }, [editMode, currentItem?.key]);
+
+  const handleCreateAnnotation = async (input: {
+    itemKey: string;
+    blockId?: string;
+    quoteText?: string;
+    prefixText?: string;
+    suffixText?: string;
+    color?: HighlightColor;
+    note?: string;
+  }) => {
+    const created = await api.createAnnotation(course.id, input);
+    setAnnotations((prev) => [...prev, created]);
+  };
+
+  const handleUpdateAnnotation = async (
+    annotationId: string,
+    input: Partial<{ color: HighlightColor; note: string }>
+  ) => {
+    const updated = await api.updateAnnotation(annotationId, input);
+    setAnnotations((prev) => prev.map((a) => (a.id === annotationId ? updated : a)));
+  };
+
+  const handleDeleteAnnotation = async (annotationId: string) => {
+    await api.deleteAnnotation(annotationId);
+    setAnnotations((prev) => prev.filter((a) => a.id !== annotationId));
+  };
+
+  const handleQuickHighlight = async (color: HighlightColor) => {
+    if (!selectionBar || !currentItem) return;
+    const snap = selectionBar;
+    window.getSelection()?.removeAllRanges();
+    setSelectionBar(null);
+    await handleCreateAnnotation({
+      itemKey: currentItem.key,
+      blockId: snap.blockId,
+      quoteText: snap.text,
+      prefixText: snap.prefixText,
+      suffixText: snap.suffixText,
+      color,
+      note: ''
+    });
+  };
+
+  const handleDefineSelection = () => {
+    if (!selectionBar) return;
+    const snap = selectionBar;
+    window.getSelection()?.removeAllRanges();
+    setSelectionBar(null);
+    setDictState({
+      open: true,
+      word: snap.text,
+      context: snap.contextSentence
+    });
+  };
+
+  const handleAddNoteFromSelection = () => {
+    if (!selectionBar) return;
+    const snap = selectionBar;
+    window.getSelection()?.removeAllRanges();
+    setSelectionBar(null);
+    setFocusedAnnotationId(null);
+    setPendingNoteSelection(snap);
+    setNotesOpen(true);
+  };
+
+  const handleJumpToAnnotation = (ann: UserAnnotation) => {
+    const targetItem = flatItems.find((item) => item.key === ann.itemKey);
+    if (targetItem && targetItem.key !== currentItem?.key) {
+      selectNode(targetItem.node);
+    }
+    setNotesOpen(false);
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(
+        `mark.cs-highlight[data-annotation-id="${CSS.escape(ann.id)}"]`
+      );
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+    }, 160);
+  };
+
   return (
     <div className="workspace-shell">
       {/* Slim Workspace Top Bar */}
@@ -318,6 +483,41 @@ export function CourseWorkspace({
         </div>
 
         <div className="workspace-topbar-right">
+          <button
+            type="button"
+            id="btn-open-dictionary"
+            className="btn btn-ghost btn-sm"
+            title="AI Dictionary (select text or click to look up any word)"
+            aria-label="Open AI Dictionary"
+            onClick={() =>
+              setDictState({
+                open: true,
+                word: selectionBar?.text || '',
+                context: selectionBar?.contextSentence || ''
+              })
+            }
+          >
+            <BookOpen size={14} />
+            <span className="hide-sm">Dictionary</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-open-notes"
+            className="btn btn-ghost btn-sm"
+            title="Highlights & Study Notes"
+            aria-label={`Open Highlights and Notes (${annotations.length})`}
+            onClick={() => {
+              setFocusedAnnotationId(null);
+              setNotesOpen(true);
+            }}
+          >
+            <StickyNote size={14} />
+            <span className="hide-sm">
+              Notes{annotations.length > 0 ? ` (${annotations.length})` : ''}
+            </span>
+          </button>
+
           {isAdmin ? (
             <div className="export-menu-wrap" ref={exportMenuRef}>
               <button
@@ -827,7 +1027,7 @@ export function CourseWorkspace({
                 </div>
               </div>
 
-              <article className="lesson-article">
+              <article ref={lessonArticleRef} className="lesson-article">
                 <h1 className="lesson-title">{currentItem.title}</h1>
 
                 {currentItem.bannerImage ? (
@@ -836,7 +1036,15 @@ export function CourseWorkspace({
                   </div>
                 ) : null}
 
-                <BlockRenderer blocks={currentItem.blocks} />
+                <BlockRenderer
+                  blocks={currentItem.blocks}
+                  annotations={currentPageAnnotations}
+                  onHighlightClick={(annId) => {
+                    setFocusedAnnotationId(annId);
+                    setPendingNoteSelection(null);
+                    setNotesOpen(true);
+                  }}
+                />
               </article>
 
               <footer className="reader-footer-bar">
@@ -874,6 +1082,90 @@ export function CourseWorkspace({
           )}
         </main>
       </div>
+
+      {selectionBar && !editMode ? (
+        <div
+          className="selection-action-bar"
+          role="toolbar"
+          aria-label="Selected text actions"
+          style={{
+            '--sel-top': `${Math.max(56, selectionBar.rect.top - 48)}px`,
+            '--sel-left': `${Math.max(
+              16,
+              Math.min(
+                typeof window !== 'undefined' ? window.innerWidth - 290 : 400,
+                selectionBar.rect.left + selectionBar.rect.width / 2 - 135
+              )
+            )}px`
+          } as React.CSSProperties}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <button
+            type="button"
+            id="btn-sel-define"
+            className="selection-action-btn"
+            onClick={handleDefineSelection}
+          >
+            <BookOpen size={14} />
+            <span>Define</span>
+          </button>
+
+          <span className="selection-action-divider" aria-hidden="true" />
+
+          <div className="selection-color-group" role="group" aria-label="Highlight selection">
+            {HIGHLIGHT_COLORS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="color-dot-btn"
+                style={{ backgroundColor: c.hex }}
+                title={`Highlight ${c.label}`}
+                aria-label={`Highlight ${c.label}`}
+                onClick={() => void handleQuickHighlight(c.id)}
+              />
+            ))}
+          </div>
+
+          <span className="selection-action-divider" aria-hidden="true" />
+
+          <button
+            type="button"
+            id="btn-sel-note"
+            className="selection-action-btn"
+            onClick={handleAddNoteFromSelection}
+          >
+            <StickyNote size={14} />
+            <span>Note</span>
+          </button>
+        </div>
+      ) : null}
+
+      <DictionaryDrawer
+        open={dictState.open}
+        initialWord={dictState.word}
+        initialContext={dictState.context}
+        onClose={() => setDictState((prev) => ({ ...prev, open: false }))}
+      />
+
+      <NotesDrawer
+        open={notesOpen}
+        courseTitle={course.title}
+        currentItemKey={currentItem?.key || null}
+        currentItemLabel={currentItem?.title || 'Lesson'}
+        itemLabelsByKey={itemLabelsByKey}
+        annotations={annotations}
+        focusedAnnotationId={focusedAnnotationId}
+        pendingSelection={pendingNoteSelection}
+        onClearPendingSelection={() => setPendingNoteSelection(null)}
+        onCreateAnnotation={handleCreateAnnotation}
+        onUpdateAnnotation={handleUpdateAnnotation}
+        onDeleteAnnotation={handleDeleteAnnotation}
+        onJumpToAnnotation={handleJumpToAnnotation}
+        onClose={() => {
+          setNotesOpen(false);
+          setFocusedAnnotationId(null);
+        }}
+      />
 
       <CourseModal
         open={courseMetaOpen}

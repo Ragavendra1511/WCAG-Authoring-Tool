@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
@@ -14,12 +14,18 @@ import type { Components } from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
-import type { CalloutVariant, LessonBlock } from '../types';
+import type { CalloutVariant, LessonBlock, UserAnnotation } from '../types';
+import {
+  applyHighlightsInContainer,
+  clearHighlightsInContainer
+} from '../utils/highlightDom';
 import { formatFileSize, getDownloadHref, parseVideoSource } from '../utils/markdownBlocks';
 import { InteractiveBlockRenderer, WidgetBlockRenderer } from './InteractiveBlockRenderer';
 
 interface BlockRendererProps {
   blocks: LessonBlock[];
+  annotations?: UserAnnotation[];
+  onHighlightClick?: (annotationId: string) => void;
 }
 
 const markdownComponents: Components = {
@@ -45,7 +51,13 @@ function CalloutIcon({ variant }: { variant: CalloutVariant }) {
 
 type CalloutBlockData = Extract<LessonBlock, { type: 'callout' }>;
 
-function CalloutBlock({ block }: { block: CalloutBlockData }) {
+function CalloutBlock({
+  block,
+  onToggleExpand
+}: {
+  block: CalloutBlockData;
+  onToggleExpand?: () => void;
+}) {
   const variant = block.variant || 'info';
   const titleText = (block.title || 'Introduction:').trim() || 'Introduction:';
   const cleanLabel = titleText.replace(/:$/, '') || 'content';
@@ -58,6 +70,7 @@ function CalloutBlock({ block }: { block: CalloutBlockData }) {
 
   return (
     <section
+      data-block-id={block.id}
       className={`block-callout callout-${variant} ${isCollapsible ? 'is-collapsible' : ''}`}
       aria-labelledby={titleId}
     >
@@ -77,7 +90,10 @@ function CalloutBlock({ block }: { block: CalloutBlockData }) {
             className="callout-collapse-toggle"
             aria-expanded={expanded}
             aria-controls={regionId}
-            onClick={() => setExpanded((v) => !v)}
+            onClick={() => {
+              setExpanded((v) => !v);
+              window.requestAnimationFrame(() => onToggleExpand?.());
+            }}
           >
             <span>{expanded ? `Hide ${cleanLabel}` : `Show ${cleanLabel}`}</span>
             <ChevronDown
@@ -117,7 +133,19 @@ function CalloutBlock({ block }: { block: CalloutBlockData }) {
   );
 }
 
-export function BlockRenderer({ blocks }: BlockRendererProps) {
+export function BlockRenderer({ blocks, annotations, onHighlightClick }: BlockRendererProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [reapplyTick, setReapplyTick] = useState(0);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    applyHighlightsInContainer(el, annotations || []);
+    return () => {
+      clearHighlightsInContainer(el);
+    };
+  }, [blocks, annotations, reapplyTick]);
+
   if (!blocks || blocks.length === 0) {
     return (
       <div className="empty-lesson-state">
@@ -126,12 +154,37 @@ export function BlockRenderer({ blocks }: BlockRendererProps) {
     );
   }
 
+  const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onHighlightClick) return;
+    const target = (e.target as HTMLElement)?.closest<HTMLElement>('mark.cs-highlight');
+    const annId = target?.dataset.annotationId;
+    if (annId) {
+      onHighlightClick(annId);
+    }
+  };
+
+  const handleContainerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!onHighlightClick) return;
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const target = (e.target as HTMLElement)?.closest<HTMLElement>('mark.cs-highlight');
+    const annId = target?.dataset.annotationId;
+    if (annId) {
+      e.preventDefault();
+      onHighlightClick(annId);
+    }
+  };
+
   return (
-    <div className="lesson-blocks">
+    <div
+      ref={containerRef}
+      className="lesson-blocks"
+      onClick={handleContainerClick}
+      onKeyDown={handleContainerKeyDown}
+    >
       {blocks.map((block) => {
         if (block.type === 'text') {
           return (
-            <div key={block.id} className="block-text markdown-body">
+            <div key={block.id} data-block-id={block.id} className="block-text markdown-body">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 rehypePlugins={[rehypeRaw, rehypeSanitize]}
@@ -144,7 +197,13 @@ export function BlockRenderer({ blocks }: BlockRendererProps) {
         }
 
         if (block.type === 'callout') {
-          return <CalloutBlock key={block.id} block={block} />;
+          return (
+            <CalloutBlock
+              key={block.id}
+              block={block}
+              onToggleExpand={() => setReapplyTick((t) => t + 1)}
+            />
+          );
         }
 
         if (block.type === 'image') {
